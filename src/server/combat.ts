@@ -47,7 +47,12 @@ export interface ServerProjectile {
   knockback: number;
   radius: number;
   lifeMs: number;
+  maxLifeMs: number;
   isRocket: boolean;
+  isBlackhole: boolean;
+  isBanana: boolean;
+  bouncesLeft: number;
+  suctionRadius: number;
   isThrownWeapon: boolean;
   rotation: number;
   spin: number;
@@ -155,7 +160,8 @@ export class CombatSystem {
       const diff = Math.abs(normalizeAngle(angleToTarget - attacker.aimAngle));
       if (diff <= halfArc || dist < 24) {
         const dirX = Math.cos(attacker.aimAngle);
-        const dirY = Math.sin(attacker.aimAngle) - 0.35; // slight upward pop!
+        const upwardBoost = attacker.weapon === 'frying_pan' ? -0.72 : -0.35;
+        const dirY = Math.sin(attacker.aimAngle) + upwardBoost;
         const norm = Math.hypot(dirX, dirY) || 1;
         this.applyDamage(
           target,
@@ -170,13 +176,13 @@ export class CombatSystem {
       }
     }
 
-    // Hammer & heavy melee can also crack bridge segments underneath/in front
-    if (attacker.weapon === 'hammer' || attacker.weapon === 'katana') {
+    // Hammer, frying pan & katana can also crack bridge segments underneath/in front
+    if (attacker.weapon === 'hammer' || attacker.weapon === 'frying_pan' || attacker.weapon === 'katana') {
       const checkX = ax + Math.cos(attacker.aimAngle) * (range * 0.7);
       const checkY = ay + Math.sin(attacker.aimAngle) * (range * 0.7) + 18;
       const plat = physics.pointHitsPlatform(checkX, checkY);
       if (plat && plat.def.type === 'bridge') {
-        const dmg = attacker.weapon === 'hammer' ? 35 : 10;
+        const dmg = attacker.weapon === 'katana' ? 10 : 35;
         if (physics.damageBridge(plat.def.id, dmg)) {
           events.push({
             type: 'bridge_break',
@@ -199,6 +205,10 @@ export class CombatSystem {
       const angleOffset = (Math.random() - 0.5) * spread;
       const angle = attacker.aimAngle + angleOffset;
       const speedJitter = pellets > 1 ? 0.9 + Math.random() * 0.2 : 1;
+      const isRocket = weaponDef.id === 'rocket';
+      const isBlackhole = weaponDef.id === 'blackhole';
+      const isBanana = weaponDef.id === 'banana_gun';
+      const lifeMs = isRocket ? 3500 : isBlackhole ? 2400 : isBanana ? 3200 : 1800;
 
       this.projectiles.push({
         id: `p_${++projectileCounter}`,
@@ -211,12 +221,17 @@ export class CombatSystem {
         damage: weaponDef.damage,
         knockback: weaponDef.knockback,
         radius: weaponDef.projectileRadius ?? 4,
-        lifeMs: weaponDef.id === 'rocket' ? 3500 : 1800,
-        isRocket: weaponDef.id === 'rocket',
+        lifeMs,
+        maxLifeMs: lifeMs,
+        isRocket,
+        isBlackhole,
+        isBanana,
+        bouncesLeft: weaponDef.bounces ?? 0,
+        suctionRadius: weaponDef.suctionRadius ?? 0,
         isThrownWeapon: false,
         rotation: angle,
-        spin: 0,
-        gravityScale: weaponDef.id === 'rocket' ? 0.02 : 0.015,
+        spin: isBanana ? 0.38 : isBlackhole ? 0.14 : 0,
+        gravityScale: isBlackhole ? 0 : isBanana ? 0.36 : isRocket ? 0.02 : 0.015,
       });
     }
   }
@@ -240,7 +255,12 @@ export class CombatSystem {
       knockback: GAME_CONFIG.THROWN_WEAPON_KNOCKBACK,
       radius: 11,
       lifeMs: 2400,
+      maxLifeMs: 2400,
       isRocket: false,
+      isBlackhole: false,
+      isBanana: false,
+      bouncesLeft: 0,
+      suctionRadius: 0,
       isThrownWeapon: true,
       rotation: attacker.aimAngle,
       spin: attacker.facing * 0.35,
@@ -272,14 +292,37 @@ export class CombatSystem {
       const proj = this.projectiles[i];
       proj.lifeMs -= dtMs;
       if (proj.lifeMs <= 0) {
+        if (proj.isBlackhole) {
+          this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now, 'blackhole');
+        }
         this.projectiles.splice(i, 1);
         continue;
       }
 
+      // Blackhole gravitational suction pulls nearby players in!
+      if (proj.isBlackhole && proj.suctionRadius > 0) {
+        const ageMs = proj.maxLifeMs - proj.lifeMs;
+        for (const target of players.values()) {
+          if (!target.alive || !target.body) continue;
+          if (target.id === proj.ownerId && ageMs < 350) continue;
+          const dx = proj.x - target.body.position.x;
+          const dy = proj.y - target.body.position.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 12 && dist < proj.suctionRadius) {
+            const pull = (1 - dist / proj.suctionRadius) * 1.15 * stepScale;
+            Matter.Body.setVelocity(target.body, {
+              x: target.body.velocity.x + (dx / dist) * pull,
+              y: target.body.velocity.y + (dy / dist) * pull,
+            });
+          }
+        }
+      }
+
       proj.vy += GAME_CONFIG.GRAVITY * proj.gravityScale * 0.5 * stepScale;
-      proj.rotation = proj.isThrownWeapon
-        ? proj.rotation + proj.spin * stepScale
-        : Math.atan2(proj.vy, proj.vx);
+      proj.rotation =
+        proj.isThrownWeapon || proj.isBanana || proj.isBlackhole
+          ? proj.rotation + proj.spin * stepScale
+          : Math.atan2(proj.vy, proj.vx);
 
       // Sub-step movement to prevent fast bullets (sniper!) from tunneling
       const speed = Math.hypot(proj.vx, proj.vy) * stepScale;
@@ -304,8 +347,33 @@ export class CombatSystem {
         // Check platform collision
         const hitPlat = physics.pointHitsPlatform(proj.x, proj.y);
         if (hitPlat) {
-          if (proj.isRocket) {
-            this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now);
+          if (proj.isRocket || proj.isBlackhole) {
+            this.explode(
+              proj.x,
+              proj.y,
+              proj.ownerId,
+              players,
+              physics,
+              events,
+              now,
+              proj.isBlackhole ? 'blackhole' : 'rocket'
+            );
+            destroyed = true;
+            break;
+          } else if (proj.bouncesLeft > 0) {
+            // Ricochet! (Banana gun)
+            proj.bouncesLeft -= 1;
+            const b = hitPlat.body.bounds;
+            const nearTopOrBottom =
+              Math.abs(proj.y - b.min.y) < 12 || Math.abs(proj.y - b.max.y) < 12;
+            if (nearTopOrBottom) {
+              proj.vy = -proj.vy * 0.85;
+              proj.y += Math.sign(proj.vy) * 6;
+            } else {
+              proj.vx = -proj.vx * 0.85;
+              proj.x += Math.sign(proj.vx) * 6;
+            }
+            continue;
           } else if (hitPlat.def.type === 'bridge') {
             if (physics.damageBridge(hitPlat.def.id, proj.damage * 0.45)) {
               events.push({
@@ -331,17 +399,27 @@ export class CombatSystem {
             proj.y >= b.min.y - pad &&
             proj.y <= b.max.y + pad
           ) {
-            if (proj.isRocket) {
-              this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now);
+            if (proj.isRocket || proj.isBlackhole) {
+              this.explode(
+                proj.x,
+                proj.y,
+                proj.ownerId,
+                players,
+                physics,
+                events,
+                now,
+                proj.isBlackhole ? 'blackhole' : 'rocket'
+              );
             } else {
               const attacker = players.get(proj.ownerId) ?? null;
               const vNorm = Math.hypot(proj.vx, proj.vy) || 1;
+              const extraUp = proj.isBanana ? -13.5 : -2.2;
               this.applyDamage(
                 target,
                 attacker,
                 proj.damage,
                 (proj.vx / vNorm) * proj.knockback,
-                (proj.vy / vNorm) * proj.knockback - 2.2,
+                (proj.vy / vNorm) * proj.knockback + extraUp,
                 proj.weapon,
                 events,
                 now
@@ -368,12 +446,13 @@ export class CombatSystem {
     players: Map<string, ServerPlayer>,
     physics: PhysicsWorld,
     events: GameEvent[],
-    now: number
+    now: number,
+    weapon: 'rocket' | 'blackhole' = 'rocket'
   ): void {
-    const rocketDef = WEAPONS.rocket;
-    const radius = rocketDef.explosionRadius ?? 135;
-    const maxDamage = rocketDef.explosionDamage ?? 55;
-    const maxKnockback = rocketDef.explosionKnockback ?? 22;
+    const def = WEAPONS[weapon];
+    const radius = def.explosionRadius ?? 135;
+    const maxDamage = def.explosionDamage ?? 55;
+    const maxKnockback = def.explosionKnockback ?? 22;
     const attacker = players.get(ownerId) ?? null;
 
     events.push({ type: 'explosion', x, y, radius });
@@ -480,6 +559,8 @@ export class CombatSystem {
       vy: Math.round(p.vy * 10) / 10,
       radius: p.radius,
       isRocket: p.isRocket,
+      isBlackhole: p.isBlackhole,
+      isBanana: p.isBanana,
       isThrownWeapon: p.isThrownWeapon,
       rotation: Math.round(p.rotation * 100) / 100,
     }));

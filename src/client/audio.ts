@@ -100,6 +100,18 @@ export class SoundEngine {
         this.playNoise(0.32, 0.26, 700, 'bandpass');
         this.playTone(180, 75, 0.28, 'sawtooth', 0.16);
         break;
+      case 'banana_gun':
+        this.playTone(520, 260, 0.12, 'sine', 0.2);
+        this.playTone(280, 620, 0.1, 'triangle', 0.14);
+        break;
+      case 'blackhole':
+        this.playTone(180, 52, 0.42, 'sine', 0.28);
+        this.playNoise(0.35, 0.16, 400, 'bandpass');
+        break;
+      case 'minigun_recoil':
+        this.playNoise(0.045, 0.14, 2400, 'bandpass');
+        this.playTone(360, 110, 0.045, 'sawtooth', 0.12);
+        break;
       default:
         break;
     }
@@ -112,6 +124,10 @@ export class SoundEngine {
     } else if (weapon === 'hammer') {
       this.playNoise(0.18, 0.28, 450, 'lowpass');
       this.playTone(140, 48, 0.18, 'triangle', 0.25);
+    } else if (weapon === 'frying_pan') {
+      // Iconic metallic BONK!
+      this.playTone(620, 440, 0.22, 'triangle', 0.26);
+      this.playTone(980, 710, 0.18, 'square', 0.12);
     } else {
       this.playNoise(0.07, 0.14, 1400, 'bandpass');
     }

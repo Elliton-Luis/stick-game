@@ -55,6 +55,7 @@ export class PhysicsWorld {
 
   public loadMap(map: MapDefinition): void {
     this.reset();
+    this.engine.gravity.y = GAME_CONFIG.GRAVITY * (map.gravityScale ?? 1.0);
     for (const def of map.platforms) {
       const body = Matter.Bodies.rectangle(def.x, def.y, def.width, def.height, {
         isStatic: true,

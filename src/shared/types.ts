@@ -6,9 +6,13 @@ export type WeaponId =
   | 'sniper'
   | 'katana'
   | 'hammer'
-  | 'rocket';
+  | 'rocket'
+  | 'banana_gun'
+  | 'blackhole'
+  | 'minigun_recoil'
+  | 'frying_pan';
 
-export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice';
+export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice' | 'space' | 'towers' | 'trampoline';
 
 export type RoomPhase = 'lobby' | 'countdown' | 'playing' | 'round_end' | 'match_end';
 
@@ -82,6 +86,8 @@ export interface ProjectileSnapshot {
   vy: number;
   radius: number;
   isRocket?: boolean;
+  isBlackhole?: boolean;
+  isBanana?: boolean;
   isThrownWeapon?: boolean;
   rotation?: number;
 }
@@ -104,7 +110,7 @@ export interface PlatformSnapshot {
   width: number;
   height: number;
   angle: number;
-  type: 'solid' | 'ice' | 'bridge' | 'wall';
+  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce';
   hp?: number;
   maxHp?: number;
   collapsed?: boolean;

@@ -544,8 +544,12 @@ export class GameRoom {
     // Grounded check
     const standingPlat = this.physics.getStandingPlatform(body);
     p.grounded = standingPlat !== null;
+    let bouncedOnPad = false;
     if (p.grounded) {
       p.lastGroundedAt = now;
+      if (standingPlat?.def.type === 'bounce') {
+        bouncedOnPad = true;
+      }
       // Standing on a bridge gently wears it down
       if (standingPlat && standingPlat.def.type === 'bridge') {
         if (this.physics.damageBridge(standingPlat.def.id, dtSec * 4.5)) {
@@ -619,6 +623,18 @@ export class GameRoom {
       nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY;
       p.lastGroundedAt = 0;
       p.jumpBufferedAt = 0;
+      p.grounded = false;
+      this.pendingEvents.push({
+        type: 'jump',
+        x: body.position.x,
+        y: body.position.y + GAME_CONFIG.PLAYER_HEIGHT / 2,
+        playerId: p.id,
+      });
+    }
+
+    if (bouncedOnPad) {
+      nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY * 1.42;
+      p.lastGroundedAt = 0;
       p.grounded = false;
       this.pendingEvents.push({
         type: 'jump',

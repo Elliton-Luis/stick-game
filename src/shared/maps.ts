@@ -6,7 +6,7 @@ export interface PlatformDef {
   y: number; // center y
   width: number;
   height: number;
-  type: 'solid' | 'ice' | 'bridge' | 'wall';
+  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce';
   angle?: number;
   hp?: number; // for destructible bridge segments
 }
@@ -28,6 +28,7 @@ export interface MapDefinition {
     accent: string;
   };
   friction: number; // ground acceleration multiplier (lower = slipperier)
+  gravityScale?: number; // 1.0 default, <1 for low-gravity space!
   hasLava?: boolean;
   lavaStartY?: number;
   lavaRiseSpeed?: number; // px per second
@@ -221,9 +222,145 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { x: 1080, y: 280 },
     ],
   },
+
+  space: {
+    id: 'space',
+    name: 'Estação Espacial',
+    description: 'Baixa gravidade! Pulos gigantes e lutas no ar.',
+    theme: {
+      bgTop: '#050614',
+      bgBottom: '#16113a',
+      platformFill: '#2c2559',
+      platformStroke: '#a29bfe',
+      accent: '#00f2fe',
+    },
+    friction: 0.9,
+    gravityScale: 0.48,
+    platforms: [
+      { id: 's_bot_l', x: 290, y: 600, width: 230, height: 22, type: 'solid' },
+      { id: 's_bot_r', x: 990, y: 600, width: 230, height: 22, type: 'solid' },
+      { id: 's_mid_c', x: 640, y: 470, width: 260, height: 22, type: 'solid' },
+      { id: 's_side_l', x: 190, y: 340, width: 170, height: 20, type: 'solid' },
+      { id: 's_side_r', x: 1090, y: 340, width: 170, height: 20, type: 'solid' },
+      { id: 's_top_l', x: 440, y: 215, width: 170, height: 20, type: 'solid' },
+      { id: 's_top_r', x: 840, y: 215, width: 170, height: 20, type: 'solid' },
+    ],
+    spawns: [
+      { x: 290, y: 540 },
+      { x: 990, y: 540 },
+      { x: 640, y: 410 },
+      { x: 190, y: 280 },
+      { x: 1090, y: 280 },
+      { x: 440, y: 155 },
+      { x: 840, y: 155 },
+      { x: 640, y: 220 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 110 },
+      { x: 440, y: 120 },
+      { x: 840, y: 120 },
+      { x: 290, y: 260 },
+      { x: 990, y: 260 },
+    ],
+  },
+
+  towers: {
+    id: 'towers',
+    name: 'Torres Gêmeas',
+    description: 'Duas torres altas ligadas por pontes frágeis sobre o abismo.',
+    theme: {
+      bgTop: '#1a1228',
+      bgBottom: '#3c1e3a',
+      platformFill: '#40344f',
+      platformStroke: '#ff6b81',
+      accent: '#ff6b81',
+    },
+    friction: 1.0,
+    platforms: [
+      // Left tower
+      { id: 't_l_1', x: 250, y: 600, width: 260, height: 26, type: 'solid' },
+      { id: 't_l_2', x: 250, y: 445, width: 240, height: 22, type: 'solid' },
+      { id: 't_l_3', x: 250, y: 290, width: 220, height: 22, type: 'solid' },
+      // Right tower
+      { id: 't_r_1', x: 1030, y: 600, width: 260, height: 26, type: 'solid' },
+      { id: 't_r_2', x: 1030, y: 445, width: 240, height: 22, type: 'solid' },
+      { id: 't_r_3', x: 1030, y: 290, width: 220, height: 22, type: 'solid' },
+      // Fragile bridges connecting towers
+      { id: 't_br_low_1', x: 520, y: 520, width: 160, height: 18, type: 'bridge', hp: 45 },
+      { id: 't_br_low_2', x: 760, y: 520, width: 160, height: 18, type: 'bridge', hp: 45 },
+      { id: 't_br_top', x: 640, y: 310, width: 240, height: 18, type: 'bridge', hp: 45 },
+    ],
+    spawns: [
+      { x: 200, y: 540 },
+      { x: 1080, y: 540 },
+      { x: 250, y: 385 },
+      { x: 1030, y: 385 },
+      { x: 250, y: 230 },
+      { x: 1030, y: 230 },
+      { x: 310, y: 540 },
+      { x: 970, y: 540 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 160 },
+      { x: 250, y: 170 },
+      { x: 1030, y: 170 },
+      { x: 520, y: 380 },
+      { x: 760, y: 380 },
+    ],
+  },
+
+  trampoline: {
+    id: 'trampoline',
+    name: 'Circo do Caos',
+    description: 'Plataformas elásticas que lançam todo mundo para o alto!',
+    theme: {
+      bgTop: '#1b0f2e',
+      bgBottom: '#2d1b4e',
+      platformFill: '#5f27cd',
+      platformStroke: '#ff9ff3',
+      accent: '#feca57',
+    },
+    friction: 1.0,
+    platforms: [
+      // Bouncy bottom pads
+      { id: 'tr_b_l', x: 260, y: 600, width: 230, height: 24, type: 'bounce' },
+      { id: 'tr_b_c', x: 640, y: 615, width: 270, height: 24, type: 'bounce' },
+      { id: 'tr_b_r', x: 1020, y: 600, width: 230, height: 24, type: 'bounce' },
+      // Solid mid platforms
+      { id: 'tr_m_l', x: 380, y: 420, width: 190, height: 22, type: 'solid' },
+      { id: 'tr_m_r', x: 900, y: 420, width: 190, height: 22, type: 'solid' },
+      // Top bouncy crown!
+      { id: 'tr_top', x: 640, y: 270, width: 210, height: 22, type: 'bounce' },
+    ],
+    spawns: [
+      { x: 380, y: 360 },
+      { x: 900, y: 360 },
+      { x: 260, y: 540 },
+      { x: 1020, y: 540 },
+      { x: 640, y: 550 },
+      { x: 640, y: 210 },
+      { x: 320, y: 360 },
+      { x: 960, y: 360 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 120 },
+      { x: 380, y: 260 },
+      { x: 900, y: 260 },
+      { x: 260, y: 440 },
+      { x: 1020, y: 440 },
+    ],
+  },
 };
 
-export const MAP_LIST: MapId[] = ['classic', 'volcano', 'bridge', 'ice'];
+export const MAP_LIST: MapId[] = [
+  'classic',
+  'volcano',
+  'bridge',
+  'ice',
+  'space',
+  'towers',
+  'trampoline',
+];
 
 export function getNextMap(current: MapId): MapId {
   const idx = MAP_LIST.indexOf(current);

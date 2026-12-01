@@ -406,7 +406,7 @@ export class GameRenderer {
   }
 
   private drawBackgroundDetails(ctx: CanvasRenderingContext2D, mapId: string): void {
-    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.032)';
     ctx.lineWidth = 1;
     const grid = 64;
     ctx.beginPath();
@@ -420,22 +420,72 @@ export class GameRenderer {
     }
     ctx.stroke();
 
-    // Subtle thematic ambient silhouettes
     if (mapId === 'volcano') {
-      ctx.fillStyle = 'rgba(255, 71, 87, 0.06)';
+      ctx.fillStyle = 'rgba(255, 71, 87, 0.08)';
       ctx.beginPath();
-      ctx.moveTo(150, GAME_CONFIG.WORLD_HEIGHT);
-      ctx.lineTo(440, 260);
-      ctx.lineTo(720, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.moveTo(120, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.lineTo(440, 220);
+      ctx.lineTo(760, GAME_CONFIG.WORLD_HEIGHT);
       ctx.fill();
+      // Rising embers
+      ctx.fillStyle = 'rgba(255, 165, 2, 0.45)';
+      for (let i = 0; i < 18; i++) {
+        const ex = (i * 97 + this.animTime * 18) % GAME_CONFIG.WORLD_WIDTH;
+        const ey = GAME_CONFIG.WORLD_HEIGHT - ((i * 53 + this.animTime * 48) % GAME_CONFIG.WORLD_HEIGHT);
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2 + (i % 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (mapId === 'ice') {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.beginPath();
       ctx.moveTo(0, GAME_CONFIG.WORLD_HEIGHT);
-      ctx.lineTo(260, 320);
+      ctx.lineTo(260, 300);
       ctx.lineTo(520, GAME_CONFIG.WORLD_HEIGHT);
-      ctx.lineTo(900, 290);
+      ctx.lineTo(900, 270);
       ctx.lineTo(GAME_CONFIG.WORLD_WIDTH, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.fill();
+      // Gently falling snow
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      for (let i = 0; i < 24; i++) {
+        const sx = (i * 73 + Math.sin(this.animTime + i) * 20 + GAME_CONFIG.WORLD_WIDTH) % GAME_CONFIG.WORLD_WIDTH;
+        const sy = (i * 41 + this.animTime * 34) % GAME_CONFIG.WORLD_HEIGHT;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (mapId === 'space') {
+      // Twinkling stars + distant planet
+      for (let i = 0; i < 45; i++) {
+        const sx = (i * 137) % GAME_CONFIG.WORLD_WIDTH;
+        const sy = (i * 89) % GAME_CONFIG.WORLD_HEIGHT;
+        const alpha = 0.25 + 0.55 * Math.abs(Math.sin(this.animTime * 1.8 + i));
+        ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(2)})`;
+        ctx.fillRect(sx, sy, i % 3 === 0 ? 3 : 2, i % 3 === 0 ? 3 : 2);
+      }
+      const pGrad = ctx.createRadialGradient(980, 170, 15, 980, 170, 88);
+      pGrad.addColorStop(0, 'rgba(162, 155, 254, 0.35)');
+      pGrad.addColorStop(1, 'rgba(108, 92, 231, 0)');
+      ctx.fillStyle = pGrad;
+      ctx.beginPath();
+      ctx.arc(980, 170, 88, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (mapId === 'towers') {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.fillRect(110, 260, 280, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.fillRect(890, 260, 280, GAME_CONFIG.WORLD_HEIGHT);
+    } else if (mapId === 'trampoline') {
+      // Circus spotlights
+      ctx.fillStyle = 'rgba(254, 202, 87, 0.05)';
+      ctx.beginPath();
+      ctx.moveTo(260, 0);
+      ctx.lineTo(120, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.lineTo(420, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(1020, 0);
+      ctx.lineTo(860, GAME_CONFIG.WORLD_HEIGHT);
+      ctx.lineTo(1160, GAME_CONFIG.WORLD_HEIGHT);
       ctx.fill();
     }
   }
@@ -460,6 +510,13 @@ export class GameRenderer {
       grad.addColorStop(1, '#0984e3');
       ctx.fillStyle = grad;
       ctx.strokeStyle = '#ffffff';
+    } else if (plat.type === 'bounce') {
+      const grad = ctx.createLinearGradient(0, -hh, 0, hh);
+      grad.addColorStop(0, '#ff9ff3');
+      grad.addColorStop(0.5, '#f368e0');
+      grad.addColorStop(1, '#5f27cd');
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = '#feca57';
     } else if (plat.type === 'bridge') {
       ctx.fillStyle = plat.collapsed ? '#4a3026' : '#7b4f34';
       ctx.strokeStyle = '#d4a373';
@@ -475,8 +532,21 @@ export class GameRenderer {
     ctx.stroke();
 
     // Top highlight strip
-    ctx.fillStyle = plat.type === 'ice' ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.12)';
-    ctx.fillRect(-hw + 3, -hh + 2, plat.width - 6, 4);
+    ctx.fillStyle = plat.type === 'ice' ? 'rgba(255,255,255,0.5)' : plat.type === 'bounce' ? '#feca57' : 'rgba(255,255,255,0.14)';
+    ctx.fillRect(-hw + 3, -hh + 2, plat.width - 6, plat.type === 'bounce' ? 5 : 4);
+
+    // Bounce chevron arrows
+    if (plat.type === 'bounce') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 2;
+      for (let cx = -hw + 36; cx <= hw - 36; cx += 48) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 7, 4);
+        ctx.lineTo(cx, -3);
+        ctx.lineTo(cx + 7, 4);
+        ctx.stroke();
+      }
+    }
 
     // Bridge planks & damage cracks
     if (plat.type === 'bridge') {
@@ -557,49 +627,69 @@ export class GameRenderer {
     ctx.lineJoin = 'round';
     ctx.lineWidth = 4.5;
 
-    // Legs (animated stride)
+    // Legs (animated stride with dark outline + neon fill)
     const speedRatio = Math.min(1, Math.abs(p.vx) / GAME_CONFIG.PLAYER_SPEED);
     const stride = p.grounded ? Math.sin(nextCycle) * 14 * speedRatio : 9;
     const liftL = p.grounded ? Math.max(0, -Math.cos(nextCycle)) * 6 * speedRatio : 6;
     const liftR = p.grounded ? Math.max(0, Math.cos(nextCycle)) * 6 * speedRatio : 2;
     const footY = GAME_CONFIG.PLAYER_HEIGHT / 2;
 
+    const strokeLimb = (drawPath: () => void, width = 5) => {
+      ctx.strokeStyle = 'rgba(8, 10, 18, 0.85)';
+      ctx.lineWidth = width + 3;
+      drawPath();
+      ctx.stroke();
+
+      ctx.strokeStyle = bodyColor;
+      ctx.lineWidth = width;
+      drawPath();
+      ctx.stroke();
+    };
+
+    ctx.fillStyle = bodyColor;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
     // Back leg
-    ctx.beginPath();
-    ctx.moveTo(hipX, hipY);
-    ctx.lineTo(hipX - stride * 0.5, (hipY + footY) * 0.5 - liftR * 0.5);
-    ctx.lineTo(hipX - stride, footY - liftR);
-    ctx.stroke();
+    strokeLimb(() => {
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(hipX - stride * 0.55 + p.facing * 2, (hipY + footY) * 0.5 - liftR * 0.5);
+      ctx.lineTo(hipX - stride, footY - liftR);
+    });
 
     // Front leg
-    ctx.beginPath();
-    ctx.moveTo(hipX, hipY);
-    ctx.lineTo(hipX + stride * 0.5, (hipY + footY) * 0.5 - liftL * 0.5);
-    ctx.lineTo(hipX + stride, footY - liftL);
-    ctx.stroke();
+    strokeLimb(() => {
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(hipX + stride * 0.55 + p.facing * 2, (hipY + footY) * 0.5 - liftL * 0.5);
+      ctx.lineTo(hipX + stride, footY - liftL);
+    });
 
     // Torso
-    ctx.beginPath();
-    ctx.moveTo(hipX, hipY);
-    ctx.lineTo(shoulderX, shoulderY);
-    ctx.stroke();
+    strokeLimb(() => {
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+    }, 5.5);
 
     // Off-hand arm
-    ctx.beginPath();
-    ctx.moveTo(shoulderX, shoulderY);
-    if (p.blocking) {
-      ctx.lineTo(shoulderX + p.facing * 14, shoulderY - 4);
-      ctx.lineTo(shoulderX + p.facing * 16, shoulderY + 8);
-    } else {
-      ctx.lineTo(shoulderX - p.facing * 9, shoulderY + 10);
-      ctx.lineTo(shoulderX - p.facing * 5, shoulderY + 18);
-    }
-    ctx.stroke();
+    strokeLimb(() => {
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      if (p.blocking) {
+        ctx.lineTo(shoulderX + p.facing * 14, shoulderY - 4);
+        ctx.lineTo(shoulderX + p.facing * 16, shoulderY + 8);
+      } else {
+        ctx.lineTo(shoulderX - p.facing * 9, shoulderY + 10);
+        ctx.lineTo(shoulderX - p.facing * 5, shoulderY + 18);
+      }
+    }, 4.5);
 
     // Aiming arm + Weapon
     const swingOffset =
       WEAPONS[p.weapon].category === 'melee'
-        ? Math.sin(p.attackAnim * Math.PI) * 1.4 * p.facing
+        ? Math.sin(p.attackAnim * Math.PI) * 1.45 * p.facing
         : 0;
     const recoilOffset =
       WEAPONS[p.weapon].category === 'ranged' ? p.attackAnim * 7 : 0;
@@ -608,37 +698,75 @@ export class GameRenderer {
     const handX = shoulderX + Math.cos(armAngle) * armLen;
     const handY = shoulderY + Math.sin(armAngle) * armLen;
 
-    ctx.beginPath();
-    ctx.moveTo(shoulderX, shoulderY);
-    ctx.lineTo(handX, handY);
-    ctx.stroke();
+    strokeLimb(() => {
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      ctx.lineTo(handX, handY);
+    }, 4.5);
 
     // Draw equipped weapon in hand
     if (p.weapon !== 'fists') {
       this.drawWeaponGraphic(ctx, p.weapon, handX, handY, armAngle);
     } else if (p.attackAnim > 0.1) {
-      // Punch glove highlight
+      ctx.fillStyle = '#ffd32a';
       ctx.beginPath();
-      ctx.arc(handX, handY, 5.5, 0, Math.PI * 2);
+      ctx.arc(handX, handY, 6, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Head
+    // Flowing ninja headband tails behind head!
+    const windX = -p.facing * 14 - p.vx * 1.4;
+    const wave1 = Math.sin(this.animTime * 11 + p.x * 0.1) * 4;
+    const wave2 = Math.cos(this.animTime * 13 + p.x * 0.1) * 3.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(headX, headY, 9.5, 0, Math.PI * 2);
+    ctx.moveTo(headX - p.facing * 7, headY - 3);
+    ctx.quadraticCurveTo(headX + windX * 0.5, headY - 4 + wave1, headX + windX, headY - 1 + wave1);
+    ctx.moveTo(headX - p.facing * 7, headY - 1);
+    ctx.quadraticCurveTo(headX + windX * 0.45, headY + 2 + wave2, headX + windX * 0.85, headY + 4 + wave2);
+    ctx.stroke();
+
+    // Head with crisp dark outline
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 10, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(8, 10, 18, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Headband wrap across forehead
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(headX - 8.5, headY - 3.5);
+    ctx.lineTo(headX + 8.5, headY - 3.5);
     ctx.stroke();
 
     // Expressive eyes looking along aimAngle
-    const eyeDirX = Math.cos(p.aimAngle) * 3;
+    const eyeDirX = Math.cos(p.aimAngle) * 3.2;
     const eyeDirY = Math.sin(p.aimAngle) * 2;
+    const fastAir = Math.hypot(p.vx, p.vy) > 10;
     ctx.fillStyle = '#0f131f';
-    ctx.beginPath();
-    ctx.arc(headX + eyeDirX + 2.5 * p.facing, headY + eyeDirY - 1, 1.7, 0, Math.PI * 2);
-    ctx.arc(headX + eyeDirX - 1.5 * p.facing, headY + eyeDirY - 1, 1.4, 0, Math.PI * 2);
-    ctx.fill();
+    if (fastAir) {
+      // Wide shocked eyes when flying!
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(headX + eyeDirX + 2.5 * p.facing, headY + eyeDirY + 0.5, 2.7, 0, Math.PI * 2);
+      ctx.arc(headX + eyeDirX - 1.8 * p.facing, headY + eyeDirY + 0.5, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f131f';
+      ctx.beginPath();
+      ctx.arc(headX + eyeDirX + 2.5 * p.facing, headY + eyeDirY + 0.5, 1.1, 0, Math.PI * 2);
+      ctx.arc(headX + eyeDirX - 1.8 * p.facing, headY + eyeDirY + 0.5, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(headX + eyeDirX + 2.5 * p.facing, headY + eyeDirY + 0.5, 1.9, 0, Math.PI * 2);
+      ctx.arc(headX + eyeDirX - 1.5 * p.facing, headY + eyeDirY + 0.5, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Shield arc when blocking
     if (p.blocking) {
@@ -746,10 +874,61 @@ export class GameRenderer {
         break;
       case 'rocket':
         ctx.fillStyle = def.color;
-        ctx.fillRect(-10, -5, 34, 10);
+        ctx.fillRect(-12, -5.5, 36, 11);
+        ctx.fillStyle = '#2d3436';
+        ctx.fillRect(-15, -7, 5, 14);
         ctx.fillStyle = def.accentColor;
         ctx.beginPath();
-        ctx.arc(25, 0, 4.5, 0, Math.PI * 2);
+        ctx.arc(26, 0, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'banana_gun':
+        ctx.fillStyle = '#2d3436';
+        ctx.fillRect(-4, 0, 6, 8);
+        ctx.fillStyle = '#ffd32a';
+        ctx.beginPath();
+        ctx.roundRect(-6, -6, 28, 9, 4);
+        ctx.fill();
+        ctx.fillStyle = '#78e08f';
+        ctx.fillRect(19, -5, 5, 7);
+        break;
+      case 'blackhole':
+        ctx.fillStyle = '#2d1b69';
+        ctx.beginPath();
+        ctx.roundRect(-10, -7, 36, 14, 5);
+        ctx.fill();
+        ctx.strokeStyle = '#a29bfe';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#e056fd';
+        ctx.beginPath();
+        ctx.arc(16, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'minigun_recoil':
+        ctx.fillStyle = '#2f3542';
+        ctx.fillRect(-10, -6, 18, 12);
+        ctx.fillStyle = def.color;
+        ctx.fillRect(6, -6, 26, 3);
+        ctx.fillRect(6, -1.5, 26, 3);
+        ctx.fillRect(6, 3, 26, 3);
+        ctx.fillStyle = def.accentColor;
+        ctx.fillRect(14, -7, 4, 14);
+        ctx.fillRect(24, -7, 4, 14);
+        break;
+      case 'frying_pan':
+        ctx.fillStyle = '#2d3436';
+        ctx.fillRect(-4, -2, 16, 4);
+        ctx.fillStyle = '#ffd32a';
+        ctx.strokeStyle = '#e67e22';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(21, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        ctx.arc(18, -3, 3.5, 0, Math.PI * 2);
         ctx.fill();
         break;
       default:
@@ -791,6 +970,34 @@ export class GameRenderer {
 
     if (proj.isThrownWeapon) {
       this.drawWeaponGraphic(ctx, proj.weapon, 0, 0, proj.rotation ?? 0);
+    } else if (proj.isBanana) {
+      ctx.rotate(proj.rotation ?? 0);
+      ctx.strokeStyle = '#ffd32a';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 4, 10, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.fillStyle = '#5c4033';
+      ctx.fillRect(-9, -2, 3, 3);
+      ctx.fillRect(7, -2, 3, 3);
+    } else if (proj.isBlackhole) {
+      const pulse = 1 + Math.sin(this.animTime * 16) * 0.14;
+      ctx.scale(pulse, pulse);
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 26);
+      grad.addColorStop(0, '#000000');
+      grad.addColorStop(0.45, '#6c5ce7');
+      grad.addColorStop(1, 'rgba(162, 155, 254, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e056fd';
+      ctx.lineWidth = 2;
+      ctx.rotate(proj.rotation ?? 0);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 19, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
     } else if (proj.isRocket) {
       ctx.rotate(proj.rotation ?? 0);
       ctx.fillStyle = '#e74c3c';

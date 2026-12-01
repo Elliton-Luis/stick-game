@@ -120,7 +120,7 @@ network.onEvents = (events) => {
 
 network.onSnapshot = (snapshot) => {
   if (network.playerId) {
-    predictor.reconcile(snapshot, network.playerId);
+    predictor.reconcile(snapshot, network.playerId, network.pingMs);
   }
 };
 
@@ -149,7 +149,7 @@ function gameLoop(now: number): void {
 
       if (latestSnapshot.phase === 'playing') {
         const res = predictor.stepFixed(packet, latestSnapshot.platforms, latestSnapshot.mapId);
-        if (res.jumped) {
+        if (res.jumped || res.bounced) {
           const pos = predictor.getPredictedPosition();
           if (pos) renderer.triggerLocalJump(pos.x, pos.y + GAME_CONFIG.PLAYER_HEIGHT / 2);
         }

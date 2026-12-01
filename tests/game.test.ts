@@ -7,15 +7,15 @@ import { GAME_CONFIG } from '../src/shared/config.js';
 import type { GameSnapshot, RoomState } from '../src/shared/types.js';
 
 describe('Stick Chaos — Shared Configuration', () => {
-  it('defines all 8 initial weapons', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(8);
-    expect(SPAWNABLE_WEAPONS).toHaveLength(7); // all except fists
+  it('defines all 12 weapons including chaotic ones', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(12);
+    expect(SPAWNABLE_WEAPONS).toHaveLength(11); // all except fists
     const picked = pickRandomWeapon();
     expect(SPAWNABLE_WEAPONS).toContain(picked);
   });
 
-  it('defines all 4 initial maps with valid spawns and platforms', () => {
-    expect(MAP_LIST).toEqual(['classic', 'volcano', 'bridge', 'ice']);
+  it('defines all 7 maps with valid spawns and platforms', () => {
+    expect(MAP_LIST).toEqual(['classic', 'volcano', 'bridge', 'ice', 'space', 'towers', 'trampoline']);
     for (const id of MAP_LIST) {
       const map = MAPS[id];
       expect(map.platforms.length).toBeGreaterThan(0);
@@ -23,7 +23,7 @@ describe('Stick Chaos — Shared Configuration', () => {
       expect(map.weaponDropZones.length).toBeGreaterThan(0);
     }
     expect(getNextMap('classic')).toBe('volcano');
-    expect(getNextMap('ice')).toBe('classic');
+    expect(getNextMap('trampoline')).toBe('classic');
   });
 });
 
