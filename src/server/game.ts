@@ -50,6 +50,8 @@ export class GameRoom {
 
   public players: Map<string, ServerPlayer> = new Map();
   private inputs: Map<string, PlayerInput> = new Map();
+  private latchedActions: Map<string, { jump: boolean; attack: boolean; pickup: boolean; throwWeapon: boolean }> = new Map();
+  private lastAckSeq: Map<string, number> = new Map();
   private pickups: Map<string, WeaponPickup> = new Map();
 
   private physics = new PhysicsWorld();
@@ -126,6 +128,8 @@ export class GameRoom {
 
     this.players.set(id, player);
     this.inputs.set(id, { ...DEFAULT_INPUT });
+    this.latchedActions.set(id, { jump: false, attack: false, pickup: false, throwWeapon: false });
+    this.lastAckSeq.set(id, 0);
     this.broadcastRoomState();
     return player;
   }
@@ -155,6 +159,8 @@ export class GameRoom {
     this.physics.removePlayerBody(id);
     this.players.delete(id);
     this.inputs.delete(id);
+    this.latchedActions.delete(id);
+    this.lastAckSeq.delete(id);
 
     // Reassign host if needed (prefer human players)
     if (this.hostId === id) {
@@ -204,6 +210,18 @@ export class GameRoom {
   public setInput(playerId: string, input: PlayerInput): void {
     const existing = this.inputs.get(playerId);
     if (!existing) return;
+
+    // Ignore out-of-order stale packets
+    if (input.seq && existing.seq && input.seq < existing.seq) return;
+
+    const latch = this.latchedActions.get(playerId);
+    if (latch) {
+      if (input.jump && !existing.jump) latch.jump = true;
+      if (input.attack && !existing.attack) latch.attack = true;
+      if (input.pickup && !existing.pickup) latch.pickup = true;
+      if (input.throwWeapon && !existing.throwWeapon) latch.throwWeapon = true;
+    }
+
     this.inputs.set(playerId, {
       left: Boolean(input.left),
       right: Boolean(input.right),
@@ -384,8 +402,25 @@ export class GameRoom {
     // 2. Process Player Movement & Actions
     for (const p of this.players.values()) {
       if (!p.alive || !p.body) continue;
-      const input = this.inputs.get(p.id) ?? DEFAULT_INPUT;
-      this.updatePlayer(p, input, dtMs, now, mapDef.friction);
+      const rawInput = this.inputs.get(p.id) ?? DEFAULT_INPUT;
+      const latch = this.latchedActions.get(p.id);
+      const effectiveInput: PlayerInput = latch
+        ? {
+            ...rawInput,
+            jump: rawInput.jump || latch.jump,
+            attack: rawInput.attack || latch.attack,
+            pickup: rawInput.pickup || latch.pickup,
+            throwWeapon: rawInput.throwWeapon || latch.throwWeapon,
+          }
+        : rawInput;
+      if (latch) {
+        latch.jump = false;
+        latch.attack = false;
+        latch.pickup = false;
+        latch.throwWeapon = false;
+      }
+      this.lastAckSeq.set(p.id, rawInput.seq);
+      this.updatePlayer(p, effectiveInput, dtMs, now, mapDef.friction);
     }
 
     // 3. Step Matter.js physics
@@ -840,6 +875,7 @@ export class GameRoom {
         hurtTimer: Math.round(p.hurtTimer * 100) / 100,
         score: p.score,
         isBot: p.isBot,
+        ackSeq: this.lastAckSeq.get(p.id) ?? 0,
       };
     });
 

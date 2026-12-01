@@ -36,7 +36,7 @@ export class RoomManager {
       code,
       socketId,
       (state) => this.io.to(code).emit('room_state', state),
-      (snapshot) => this.io.to(code).emit('game_snapshot', snapshot)
+      (snapshot) => this.io.to(code).volatile.emit('game_snapshot', snapshot)
     );
 
     this.rooms.set(code, room);

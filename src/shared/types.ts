@@ -69,6 +69,7 @@ export interface PlayerSnapshot {
   hurtTimer: number; // >0 flashes white/red
   score: number;
   isBot: boolean;
+  ackSeq?: number;
 }
 
 export interface ProjectileSnapshot {

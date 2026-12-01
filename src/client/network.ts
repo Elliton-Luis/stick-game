@@ -20,15 +20,17 @@ export class NetworkClient {
   public connected = false;
 
   private snapshotBuffer: TimedSnapshot[] = [];
-  private readonly interpDelayMs = 45;
+  private readonly interpDelayMs = 34;
 
   public onRoomState: ((state: RoomState) => void) | null = null;
   public onEvents: ((events: GameSnapshot['events']) => void) | null = null;
+  public onSnapshot: ((snapshot: GameSnapshot) => void) | null = null;
   public onConnectionChange: ((connected: boolean) => void) | null = null;
 
   constructor() {
     this.socket = io({
       transports: ['websocket', 'polling'],
+      upgrade: true,
       reconnectionAttempts: 10,
     });
 
@@ -52,11 +54,12 @@ export class NetworkClient {
       if (snapshot.events.length > 0) {
         this.onEvents?.(snapshot.events);
       }
+      this.onSnapshot?.(snapshot);
       this.snapshotBuffer.push({
         receivedAt: performance.now(),
         snapshot,
       });
-      if (this.snapshotBuffer.length > 10) {
+      if (this.snapshotBuffer.length > 8) {
         this.snapshotBuffer.shift();
       }
     });
@@ -124,7 +127,12 @@ export class NetworkClient {
 
   public sendInput(input: PlayerInput): void {
     if (!this.connected || !this.roomCode) return;
-    this.socket.emit('player_input', input);
+    this.socket.volatile.emit('player_input', input);
+  }
+
+  public getLatestSnapshot(): GameSnapshot | null {
+    const buf = this.snapshotBuffer;
+    return buf.length > 0 ? buf[buf.length - 1].snapshot : null;
   }
 
   public getInterpolatedSnapshot(): GameSnapshot | null {
