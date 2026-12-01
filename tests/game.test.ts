@@ -7,9 +7,9 @@ import { GAME_CONFIG } from '../src/shared/config.js';
 import type { GameSnapshot, RoomState } from '../src/shared/types.js';
 
 describe('Stick Chaos — Shared Configuration', () => {
-  it('defines all 12 weapons including chaotic ones', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(12);
-    expect(SPAWNABLE_WEAPONS).toHaveLength(11); // all except fists
+  it('defines all 15 weapons including chaotic ones', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(15);
+    expect(SPAWNABLE_WEAPONS).toHaveLength(14); // all except fists
     const picked = pickRandomWeapon();
     expect(SPAWNABLE_WEAPONS).toContain(picked);
   });

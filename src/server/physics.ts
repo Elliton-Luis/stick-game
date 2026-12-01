@@ -17,6 +17,7 @@ export interface PlatformEntity {
   maxHp: number;
   collapsed: boolean;
   collapseTimer: number;
+  frozenTimer: number; // >0 turns any platform into slippery ice!
 }
 
 export interface RagdollEntity {
@@ -80,6 +81,7 @@ export class PhysicsWorld {
         maxHp,
         collapsed: false,
         collapseTimer: 0,
+        frozenTimer: 0,
       });
     }
   }
@@ -159,6 +161,31 @@ export class PhysicsWorld {
       }
     }
     return null;
+  }
+
+  public getWallTouch(playerBody: Matter.Body): -1 | 0 | 1 {
+    const b = playerBody.bounds;
+    const leftRegion = {
+      min: { x: b.min.x - 5, y: b.min.y + 8 },
+      max: { x: b.min.x + 1, y: b.max.y - 8 },
+    };
+    const rightRegion = {
+      min: { x: b.max.x - 1, y: b.min.y + 8 },
+      max: { x: b.max.x + 5, y: b.max.y - 8 },
+    };
+
+    for (const plat of this.platforms.values()) {
+      if (plat.collapsed) continue;
+      if (Matter.Bounds.overlaps(leftRegion, plat.body.bounds)) return -1;
+      if (Matter.Bounds.overlaps(rightRegion, plat.body.bounds)) return 1;
+    }
+    return 0;
+  }
+
+  public freezePlatform(platformId: string, durationMs = 7500): void {
+    const plat = this.platforms.get(platformId);
+    if (!plat || plat.collapsed) return;
+    plat.frozenTimer = Math.max(plat.frozenTimer, durationMs);
   }
 
   public damageBridge(platformId: string, amount: number): boolean {
@@ -294,8 +321,11 @@ export class PhysicsWorld {
   public step(dtMs: number): void {
     Matter.Engine.update(this.engine, dtMs);
 
-    // Clean up fallen bridge segments after collapseTimer
+    // Clean up fallen bridge segments & decay frozen platform timers
     for (const [id, plat] of this.platforms.entries()) {
+      if (plat.frozenTimer > 0) {
+        plat.frozenTimer = Math.max(0, plat.frozenTimer - dtMs);
+      }
       if (plat.collapsed) {
         plat.collapseTimer -= dtMs;
         if (plat.collapseTimer <= 0) {
@@ -326,10 +356,11 @@ export class PhysicsWorld {
         width: plat.def.width,
         height: plat.def.height,
         angle: Math.round(plat.body.angle * 1000) / 1000,
-        type: plat.def.type,
+        type: plat.frozenTimer > 0 ? 'ice' : plat.def.type,
         hp: plat.def.type === 'bridge' ? Math.round(plat.hp) : undefined,
         maxHp: plat.def.type === 'bridge' ? plat.maxHp : undefined,
         collapsed: plat.collapsed,
+        frozen: plat.frozenTimer > 0,
       });
     }
     return out;

@@ -17,6 +17,7 @@ export interface ServerPlayer {
   blocking: boolean;
   blockStamina: number;
   grounded: boolean;
+  jumpsLeft: number;
   lastGroundedAt: number;
   jumpBufferedAt: number;
   facing: 1 | -1;
@@ -26,6 +27,9 @@ export interface ServerPlayer {
   lastFireAt: number;
   attackAnim: number;
   hurtTimer: number;
+  frozenTimer: number;
+  burnTimer: number;
+  burnTickAccum: number;
   lastDamagerId: string | null;
   lastDamagedAt: number;
   body: Matter.Body | null;
@@ -51,6 +55,9 @@ export interface ServerProjectile {
   isRocket: boolean;
   isBlackhole: boolean;
   isBanana: boolean;
+  isFlame: boolean;
+  isSnake: boolean;
+  isFreeze: boolean;
   bouncesLeft: number;
   suctionRadius: number;
   isThrownWeapon: boolean;
@@ -208,7 +215,22 @@ export class CombatSystem {
       const isRocket = weaponDef.id === 'rocket';
       const isBlackhole = weaponDef.id === 'blackhole';
       const isBanana = weaponDef.id === 'banana_gun';
-      const lifeMs = isRocket ? 3500 : isBlackhole ? 2400 : isBanana ? 3200 : 1800;
+      const isFlame = weaponDef.id === 'flamethrower';
+      const isSnake = weaponDef.id === 'snake_launcher';
+      const isFreeze = weaponDef.id === 'freeze_ray';
+      const lifeMs = isRocket
+        ? 3500
+        : isBlackhole
+          ? 2400
+          : isBanana
+            ? 3200
+            : isFlame
+              ? 440
+              : isSnake
+                ? 4800
+                : isFreeze
+                  ? 1600
+                  : 1800;
 
       this.projectiles.push({
         id: `p_${++projectileCounter}`,
@@ -226,12 +248,23 @@ export class CombatSystem {
         isRocket,
         isBlackhole,
         isBanana,
+        isFlame,
+        isSnake,
+        isFreeze,
         bouncesLeft: weaponDef.bounces ?? 0,
         suctionRadius: weaponDef.suctionRadius ?? 0,
         isThrownWeapon: false,
         rotation: angle,
         spin: isBanana ? 0.38 : isBlackhole ? 0.14 : 0,
-        gravityScale: isBlackhole ? 0 : isBanana ? 0.36 : isRocket ? 0.02 : 0.015,
+        gravityScale: isBlackhole || isFreeze
+          ? 0
+          : isFlame
+            ? -0.06
+            : isBanana || isSnake
+              ? 0.36
+              : isRocket
+                ? 0.02
+                : 0.015,
       });
     }
   }
@@ -259,6 +292,9 @@ export class CombatSystem {
       isRocket: false,
       isBlackhole: false,
       isBanana: false,
+      isFlame: false,
+      isSnake: false,
+      isFreeze: false,
       bouncesLeft: 0,
       suctionRadius: 0,
       isThrownWeapon: true,
@@ -318,6 +354,38 @@ export class CombatSystem {
         }
       }
 
+      // Homing live snakes slither and lunge at the nearest enemy!
+      if (proj.isSnake) {
+        let nearest: ServerPlayer | null = null;
+        let bestDist = 420;
+        for (const target of players.values()) {
+          if (target.id === proj.ownerId || !target.alive || !target.body) continue;
+          const d = Math.hypot(target.body.position.x - proj.x, target.body.position.y - proj.y);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = target;
+          }
+        }
+        if (nearest && nearest.body) {
+          const dx = nearest.body.position.x - proj.x;
+          const dy = nearest.body.position.y - proj.y;
+          const d = Math.hypot(dx, dy) || 1;
+          proj.vx += (dx / d) * 0.65 * stepScale;
+          proj.vy += (dy / d) * 0.45 * stepScale;
+          const spd = Math.hypot(proj.vx, proj.vy);
+          if (spd > 11.5) {
+            proj.vx = (proj.vx / spd) * 11.5;
+            proj.vy = (proj.vy / spd) * 11.5;
+          }
+        }
+      }
+
+      // Flame drag so fire clouds billow out
+      if (proj.isFlame) {
+        proj.vx *= 0.94;
+        proj.vy *= 0.94;
+      }
+
       proj.vy += GAME_CONFIG.GRAVITY * proj.gravityScale * 0.5 * stepScale;
       proj.rotation =
         proj.isThrownWeapon || proj.isBanana || proj.isBlackhole
@@ -347,7 +415,12 @@ export class CombatSystem {
         // Check platform collision
         const hitPlat = physics.pointHitsPlatform(proj.x, proj.y);
         if (hitPlat) {
-          if (proj.isRocket || proj.isBlackhole) {
+          if (proj.isFreeze) {
+            // Freeze the platform into slippery ice!
+            physics.freezePlatform(hitPlat.def.id, 8000);
+            destroyed = true;
+            break;
+          } else if (proj.isRocket || proj.isBlackhole) {
             this.explode(
               proj.x,
               proj.y,
@@ -361,13 +434,13 @@ export class CombatSystem {
             destroyed = true;
             break;
           } else if (proj.bouncesLeft > 0) {
-            // Ricochet! (Banana gun)
+            // Ricochet! (Banana gun & live snakes!)
             proj.bouncesLeft -= 1;
             const b = hitPlat.body.bounds;
             const nearTopOrBottom =
               Math.abs(proj.y - b.min.y) < 12 || Math.abs(proj.y - b.max.y) < 12;
             if (nearTopOrBottom) {
-              proj.vy = -proj.vy * 0.85;
+              proj.vy = proj.isSnake ? -Math.max(5.5, Math.abs(proj.vy) * 0.75) : -proj.vy * 0.85;
               proj.y += Math.sign(proj.vy) * 6;
             } else {
               proj.vx = -proj.vx * 0.85;
@@ -375,7 +448,8 @@ export class CombatSystem {
             }
             continue;
           } else if (hitPlat.def.type === 'bridge') {
-            if (physics.damageBridge(hitPlat.def.id, proj.damage * 0.45)) {
+            const bridgeDmg = proj.isFlame ? 14 : proj.damage * 0.45;
+            if (physics.damageBridge(hitPlat.def.id, bridgeDmg)) {
               events.push({
                 type: 'bridge_break',
                 x: hitPlat.body.position.x,
@@ -413,17 +487,50 @@ export class CombatSystem {
             } else {
               const attacker = players.get(proj.ownerId) ?? null;
               const vNorm = Math.hypot(proj.vx, proj.vy) || 1;
-              const extraUp = proj.isBanana ? -13.5 : -2.2;
-              this.applyDamage(
-                target,
-                attacker,
-                proj.damage,
-                (proj.vx / vNorm) * proj.knockback,
-                (proj.vy / vNorm) * proj.knockback + extraUp,
-                proj.weapon,
-                events,
-                now
-              );
+              const extraUp = proj.isBanana ? -13.5 : proj.isSnake ? -4.5 : -2.2;
+              if (proj.isFlame) {
+                target.burnTimer = Math.max(target.burnTimer, 2.6);
+                target.frozenTimer = 0; // Fire melts ice!
+              }
+              if (proj.isFreeze) {
+                target.burnTimer = 0; // Ice extinguishes fire!
+                if (target.frozenTimer > 0) {
+                  // Already frozen -> shatter knockback bonus!
+                  this.applyDamage(
+                    target,
+                    attacker,
+                    proj.damage * 1.4,
+                    (proj.vx / vNorm) * 14,
+                    -6,
+                    proj.weapon,
+                    events,
+                    now
+                  );
+                } else {
+                  target.frozenTimer = 2.3;
+                  this.applyDamage(
+                    target,
+                    attacker,
+                    proj.damage,
+                    (proj.vx / vNorm) * proj.knockback,
+                    -2,
+                    proj.weapon,
+                    events,
+                    now
+                  );
+                }
+              } else {
+                this.applyDamage(
+                  target,
+                  attacker,
+                  proj.damage,
+                  (proj.vx / vNorm) * proj.knockback,
+                  (proj.vy / vNorm) * proj.knockback + extraUp,
+                  proj.weapon,
+                  events,
+                  now
+                );
+              }
             }
             destroyed = true;
             break;
@@ -561,6 +668,9 @@ export class CombatSystem {
       isRocket: p.isRocket,
       isBlackhole: p.isBlackhole,
       isBanana: p.isBanana,
+      isFlame: p.isFlame,
+      isSnake: p.isSnake,
+      isFreeze: p.isFreeze,
       isThrownWeapon: p.isThrownWeapon,
       rotation: Math.round(p.rotation * 100) / 100,
     }));

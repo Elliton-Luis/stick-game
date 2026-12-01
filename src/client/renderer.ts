@@ -777,6 +777,38 @@ export class GameRenderer {
       ctx.stroke();
     }
 
+    // BURNING fire aura!
+    if (p.burnTimer > 0) {
+      for (let f = 0; f < 4; f++) {
+        const fx = Math.sin(this.animTime * 15 + f * 2.1) * 10;
+        const fy = -18 + Math.cos(this.animTime * 12 + f * 1.7) * 14;
+        ctx.fillStyle = f % 2 === 0 ? 'rgba(255, 107, 53, 0.8)' : 'rgba(255, 211, 42, 0.85)';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 4.5 + Math.sin(this.animTime * 20 + f) * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // FROZEN solid ice block encasing the player!
+    if (p.frozenTimer > 0) {
+      ctx.fillStyle = 'rgba(116, 235, 255, 0.45)';
+      ctx.strokeStyle = '#dff9fb';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(-19, -34, 38, 66, 6);
+      ctx.fill();
+      ctx.stroke();
+      // Diagonal ice shine
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-12, -26);
+      ctx.lineTo(10, -8);
+      ctx.moveTo(-10, 4);
+      ctx.lineTo(12, 22);
+      ctx.stroke();
+    }
+
     // Local player arrow indicator
     if (isLocal) {
       ctx.fillStyle = '#ffd32a';
@@ -829,57 +861,108 @@ export class GameRenderer {
 
     switch (weapon) {
       case 'pistol':
-        ctx.fillStyle = def.color;
-        ctx.fillRect(-2, -4, 16, 5);
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(-2, 0, 5, 7);
+        // Realistic semi-auto handgun (grip, trigger guard, metallic slide, sight)
+        ctx.fillStyle = '#1e272e';
+        ctx.fillRect(-3, 0, 5.5, 9);
+        ctx.fillStyle = '#485460';
+        ctx.fillRect(-3, -4.5, 19, 5.5);
+        ctx.fillStyle = '#d2dae2'; // slide metallic highlight
+        ctx.fillRect(-2, -4.5, 16, 2);
+        ctx.fillStyle = '#0f131f';
+        ctx.fillRect(14, -3.5, 4, 3); // barrel tip
         break;
       case 'shotgun':
-        ctx.fillStyle = def.color;
-        ctx.fillRect(-6, -3, 12, 6);
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(4, -4, 22, 5);
-        break;
-      case 'machinegun':
-        ctx.fillStyle = def.color;
-        ctx.fillRect(-6, -4, 28, 7);
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(4, 2, 6, 8);
-        break;
-      case 'sniper':
-        ctx.fillStyle = def.color;
-        ctx.fillRect(-8, -3, 38, 5);
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(2, -7, 12, 3);
-        break;
-      case 'katana':
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(-6, -2, 10, 4);
-        ctx.fillStyle = def.color;
+        // Realistic pump-action shotgun (wooden stock, receiver, long barrel, pump)
+        ctx.fillStyle = '#6f4228';
         ctx.beginPath();
-        ctx.moveTo(4, -2.5);
-        ctx.lineTo(36, -1.5);
-        ctx.lineTo(40, 0);
-        ctx.lineTo(4, 2);
+        ctx.moveTo(-12, 1);
+        ctx.lineTo(-2, -3);
+        ctx.lineTo(-2, 4);
+        ctx.lineTo(-12, 6);
         ctx.closePath();
         ctx.fill();
+        ctx.fillStyle = '#2f3542';
+        ctx.fillRect(-2, -4.5, 32, 4.5); // barrel + receiver
+        ctx.fillStyle = '#57606f';
+        ctx.fillRect(4, 0, 22, 2.5); // under-tube
+        ctx.fillStyle = '#8e5a3c';
+        ctx.fillRect(9, -1, 10, 4.5); // wooden pump grip
+        break;
+      case 'machinegun':
+        // Tactical assault rifle (stock, receiver, curved mag, rail, muzzle)
+        ctx.fillStyle = '#1e272e';
+        ctx.fillRect(-13, -3, 9, 6); // stock
+        ctx.fillStyle = '#2f3640';
+        ctx.fillRect(-4, -5, 22, 7.5); // receiver
+        ctx.fillStyle = '#57606f';
+        ctx.fillRect(18, -3.5, 14, 3.5); // barrel
+        ctx.fillStyle = '#1e272e';
+        ctx.beginPath(); // curved magazine
+        ctx.moveTo(4, 2);
+        ctx.lineTo(10, 2);
+        ctx.lineTo(13, 12);
+        ctx.lineTo(7, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#f39c12';
+        ctx.fillRect(2, -7, 7, 2); // reflex sight
+        break;
+      case 'sniper':
+        // Heavy bolt-action sniper rifle (long barrel, muzzle brake, scope, bipod)
+        ctx.fillStyle = '#1e272e';
+        ctx.fillRect(-14, -2.5, 11, 6.5); // stock
+        ctx.fillStyle = '#2c3e50';
+        ctx.fillRect(-3, -4, 42, 4.5); // long barrel
+        ctx.fillStyle = '#7f8c8d';
+        ctx.fillRect(38, -5, 5, 6.5); // muzzle brake
+        ctx.fillStyle = '#1e272e';
+        ctx.fillRect(2, -9.5, 16, 4); // scope body
+        ctx.fillStyle = '#e74c3c';
+        ctx.fillRect(16, -9, 2.5, 3); // red lens glint
+        break;
+      case 'katana':
+        // Detailed Japanese katana (wrapped tsuka, golden tsuba, gleaming curved blade)
+        ctx.fillStyle = '#c0392b';
+        ctx.fillRect(-8, -2, 11, 4);
+        ctx.fillStyle = '#f1c40f';
+        ctx.fillRect(2.5, -5.5, 2.5, 11); // tsuba guard
+        ctx.fillStyle = '#ecf0f1';
+        ctx.beginPath();
+        ctx.moveTo(5, -2.5);
+        ctx.lineTo(39, -3.5);
+        ctx.lineTo(44, -0.5);
+        ctx.lineTo(5, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(6, -1.5);
+        ctx.lineTo(38, -2.5);
+        ctx.stroke();
         break;
       case 'hammer':
-        ctx.fillStyle = '#8e5a3c';
-        ctx.fillRect(-4, -2, 28, 4);
-        ctx.fillStyle = def.color;
-        ctx.fillRect(20, -10, 12, 20);
-        ctx.fillStyle = def.accentColor;
-        ctx.fillRect(22, -10, 8, 4);
+        ctx.fillStyle = '#6f4228';
+        ctx.fillRect(-6, -2.5, 30, 5);
+        ctx.fillStyle = '#57606f';
+        ctx.fillRect(20, -12, 14, 24);
+        ctx.fillStyle = '#a4b0be';
+        ctx.fillRect(22, -11, 4, 22);
+        ctx.fillStyle = '#d35400';
+        ctx.fillRect(20, -12, 14, 4);
+        ctx.fillRect(20, 8, 14, 4);
         break;
       case 'rocket':
-        ctx.fillStyle = def.color;
-        ctx.fillRect(-12, -5.5, 36, 11);
-        ctx.fillStyle = '#2d3436';
-        ctx.fillRect(-15, -7, 5, 14);
-        ctx.fillStyle = def.accentColor;
+        ctx.fillStyle = '#218c53';
+        ctx.fillRect(-13, -6, 38, 12);
+        ctx.fillStyle = '#1e272e';
+        ctx.fillRect(-16, -7.5, 5, 15);
+        ctx.fillStyle = '#e74c3c';
         ctx.beginPath();
-        ctx.arc(26, 0, 5.5, 0, Math.PI * 2);
+        ctx.moveTo(25, -5.5);
+        ctx.lineTo(33, 0);
+        ctx.lineTo(25, 5.5);
+        ctx.closePath();
         ctx.fill();
         break;
       case 'banana_gun':
@@ -907,14 +990,14 @@ export class GameRenderer {
         break;
       case 'minigun_recoil':
         ctx.fillStyle = '#2f3542';
-        ctx.fillRect(-10, -6, 18, 12);
+        ctx.fillRect(-10, -6.5, 18, 13);
         ctx.fillStyle = def.color;
-        ctx.fillRect(6, -6, 26, 3);
-        ctx.fillRect(6, -1.5, 26, 3);
-        ctx.fillRect(6, 3, 26, 3);
+        ctx.fillRect(6, -6, 28, 3);
+        ctx.fillRect(6, -1.5, 28, 3);
+        ctx.fillRect(6, 3, 28, 3);
         ctx.fillStyle = def.accentColor;
         ctx.fillRect(14, -7, 4, 14);
-        ctx.fillRect(24, -7, 4, 14);
+        ctx.fillRect(25, -7, 4, 14);
         break;
       case 'frying_pan':
         ctx.fillStyle = '#2d3436';
@@ -930,6 +1013,45 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(18, -3, 3.5, 0, Math.PI * 2);
         ctx.fill();
+        break;
+      case 'flamethrower':
+        // Red fuel canister + nozzle + pilot flame!
+        ctx.fillStyle = '#d63031';
+        ctx.beginPath();
+        ctx.roundRect(-9, 1, 16, 8, 3);
+        ctx.fill();
+        ctx.fillStyle = '#2d3436';
+        ctx.fillRect(-6, -5, 34, 6.5);
+        ctx.fillStyle = '#ff9f43';
+        ctx.beginPath();
+        ctx.arc(31, -2, 3.5 + Math.sin(this.animTime * 25) * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case 'snake_launcher':
+        // Green scaled launcher tube with snake eyes & fangs!
+        ctx.fillStyle = '#218c53';
+        ctx.beginPath();
+        ctx.roundRect(-8, -6.5, 34, 13, 5);
+        ctx.fill();
+        ctx.fillStyle = '#2ed573';
+        ctx.fillRect(-2, -4.5, 20, 3);
+        ctx.fillStyle = '#ffd32a';
+        ctx.beginPath();
+        ctx.arc(20, -3, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff4757';
+        ctx.fillRect(26, -1, 5, 2); // tongue tip
+        break;
+      case 'freeze_ray':
+        // Sleek white/cyan cryo gun with glowing ice core!
+        ctx.fillStyle = '#dfe6e9';
+        ctx.beginPath();
+        ctx.roundRect(-8, -5.5, 32, 11, 4);
+        ctx.fill();
+        ctx.fillStyle = '#00d2d3';
+        ctx.fillRect(4, -3.5, 16, 7);
+        ctx.fillStyle = '#74b9ff';
+        ctx.fillRect(24, -4, 7, 8);
         break;
       default:
         break;
@@ -998,6 +1120,68 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.ellipse(0, 0, 19, 7, 0, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (proj.isFlame) {
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, proj.radius + 4);
+      grad.addColorStop(0, '#fff200');
+      grad.addColorStop(0.5, '#ff6b35');
+      grad.addColorStop(1, 'rgba(214, 48, 49, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, proj.radius + 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (proj.isSnake) {
+      // Wriggling live green snake!
+      const angle = Math.atan2(proj.vy, proj.vx);
+      ctx.rotate(angle);
+      ctx.strokeStyle = '#2ed573';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let s = -22; s <= 6; s += 4) {
+        const wy = Math.sin(this.animTime * 22 + s * 0.45) * 4;
+        if (s === -22) ctx.moveTo(s, wy);
+        else ctx.lineTo(s, wy);
+      }
+      ctx.stroke();
+      // Snake head + glowing eyes + forked red tongue
+      ctx.fillStyle = '#218c53';
+      ctx.beginPath();
+      ctx.arc(7, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffd32a';
+      ctx.beginPath();
+      ctx.arc(8, -2, 1.4, 0, Math.PI * 2);
+      ctx.arc(8, 2, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ff4757';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(16, -2);
+      ctx.moveTo(11, 0);
+      ctx.lineTo(16, 2);
+      ctx.stroke();
+    } else if (proj.isFreeze) {
+      const angle = Math.atan2(proj.vy, proj.vx);
+      ctx.rotate(angle);
+      const grad = ctx.createLinearGradient(-28, 0, 8, 0);
+      grad.addColorStop(0, 'rgba(116, 185, 255, 0)');
+      grad.addColorStop(1, '#dff9fb');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-28, 0);
+      ctx.lineTo(8, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#00d2d3';
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(2, -5);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(2, 5);
+      ctx.closePath();
+      ctx.fill();
     } else if (proj.isRocket) {
       ctx.rotate(proj.rotation ?? 0);
       ctx.fillStyle = '#e74c3c';

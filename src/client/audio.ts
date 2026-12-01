@@ -112,6 +112,17 @@ export class SoundEngine {
         this.playNoise(0.045, 0.14, 2400, 'bandpass');
         this.playTone(360, 110, 0.045, 'sawtooth', 0.12);
         break;
+      case 'flamethrower':
+        this.playNoise(0.08, 0.15, 750, 'bandpass');
+        break;
+      case 'snake_launcher':
+        this.playNoise(0.14, 0.18, 3200, 'highpass');
+        this.playTone(340, 180, 0.12, 'sawtooth', 0.14);
+        break;
+      case 'freeze_ray':
+        this.playTone(1100, 520, 0.18, 'sine', 0.18);
+        this.playTone(1650, 880, 0.16, 'triangle', 0.12);
+        break;
       default:
         break;
     }

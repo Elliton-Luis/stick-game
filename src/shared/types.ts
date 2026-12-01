@@ -10,7 +10,10 @@ export type WeaponId =
   | 'banana_gun'
   | 'blackhole'
   | 'minigun_recoil'
-  | 'frying_pan';
+  | 'frying_pan'
+  | 'flamethrower'
+  | 'snake_launcher'
+  | 'freeze_ray';
 
 export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice' | 'space' | 'towers' | 'trampoline';
 
@@ -71,6 +74,8 @@ export interface PlayerSnapshot {
   maxAmmo: number;
   attackAnim: number; // 0..1 progress of swing/recoil
   hurtTimer: number; // >0 flashes white/red
+  frozenTimer: number; // >0 encased in ice block!
+  burnTimer: number; // >0 on fire!
   score: number;
   isBot: boolean;
   ackSeq?: number;
@@ -88,6 +93,9 @@ export interface ProjectileSnapshot {
   isRocket?: boolean;
   isBlackhole?: boolean;
   isBanana?: boolean;
+  isFlame?: boolean;
+  isSnake?: boolean;
+  isFreeze?: boolean;
   isThrownWeapon?: boolean;
   rotation?: number;
 }
@@ -114,6 +122,7 @@ export interface PlatformSnapshot {
   hp?: number;
   maxHp?: number;
   collapsed?: boolean;
+  frozen?: boolean;
 }
 
 export interface RagdollLimbSnapshot {

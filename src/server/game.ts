@@ -108,6 +108,7 @@ export class GameRoom {
       blocking: false,
       blockStamina: GAME_CONFIG.BLOCK_MAX_STAMINA,
       grounded: false,
+      jumpsLeft: 2,
       lastGroundedAt: 0,
       jumpBufferedAt: 0,
       facing: 1,
@@ -117,6 +118,9 @@ export class GameRoom {
       lastFireAt: 0,
       attackAnim: 0,
       hurtTimer: 0,
+      frozenTimer: 0,
+      burnTimer: 0,
+      burnTickAccum: 0,
       lastDamagerId: null,
       lastDamagedAt: 0,
       body: null,
@@ -316,10 +320,14 @@ export class GameRoom {
       p.blocking = false;
       p.blockStamina = GAME_CONFIG.BLOCK_MAX_STAMINA;
       p.grounded = false;
+      p.jumpsLeft = 2;
       p.weapon = 'fists';
       p.ammo = -1;
       p.attackAnim = 0;
       p.hurtTimer = 0;
+      p.frozenTimer = 0;
+      p.burnTimer = 0;
+      p.burnTickAccum = 0;
       p.lastDamagerId = null;
       p.lastDamagedAt = 0;
       p.facing = sp.x > GAME_CONFIG.WORLD_WIDTH / 2 ? -1 : 1;
@@ -533,20 +541,38 @@ export class GameRoom {
     const body = p.body!;
     const dtSec = dtMs / 1000;
 
-    // Decay timers
+    // Decay timers & status effects (freeze + burn!)
     if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dtSec * 4.5);
     if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dtSec);
+    if (p.frozenTimer > 0) p.frozenTimer = Math.max(0, p.frozenTimer - dtSec);
+    if (p.burnTimer > 0) {
+      p.burnTimer = Math.max(0, p.burnTimer - dtSec);
+      p.burnTickAccum += dtSec;
+      if (p.burnTickAccum >= 0.45) {
+        p.burnTickAccum = 0;
+        p.hp = Math.max(0, p.hp - 4);
+        p.hurtTimer = 0.08;
+        this.pendingEvents.push({
+          type: 'hit',
+          x: body.position.x,
+          y: body.position.y - 10,
+          damage: 4,
+          weapon: 'flamethrower',
+          blocked: false,
+          attackerId: p.lastDamagerId ?? '',
+          targetId: p.id,
+        });
+      }
+    }
 
-    // Aim & facing
-    p.aimAngle = input.aimAngle;
-    p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
-
-    // Grounded check
+    // Grounded & Wall-touch check
     const standingPlat = this.physics.getStandingPlatform(body);
     p.grounded = standingPlat !== null;
+    const wallTouch = p.grounded ? 0 : this.physics.getWallTouch(body);
     let bouncedOnPad = false;
     if (p.grounded) {
       p.lastGroundedAt = now;
+      p.jumpsLeft = 2;
       if (standingPlat?.def.type === 'bounce') {
         bouncedOnPad = true;
       }
@@ -562,6 +588,24 @@ export class GameRoom {
         }
       }
     }
+
+    // If FROZEN in ice block: slide helplessly and cannot act!
+    if (p.frozenTimer > 0) {
+      p.blocking = false;
+      p.crouching = false;
+      const iceVx = body.velocity.x * (p.grounded ? 0.985 : 0.992);
+      const iceVy = bouncedOnPad ? GAME_CONFIG.PLAYER_JUMP_VELOCITY * 1.42 : body.velocity.y;
+      Matter.Body.setVelocity(body, { x: iceVx, y: iceVy });
+      p.prevAttackHeld = input.attack;
+      p.prevPickupHeld = input.pickup;
+      p.prevThrowHeld = input.throwWeapon;
+      p.prevJumpHeld = input.jump;
+      return;
+    }
+
+    // Aim & facing
+    p.aimAngle = input.aimAngle;
+    p.facing = Math.cos(p.aimAngle) >= 0 ? 1 : -1;
 
     // Crouch & Block
     p.crouching = input.crouch;
@@ -579,51 +623,88 @@ export class GameRoom {
       );
     }
 
-    // Horizontal movement
+    // Horizontal movement (snappy turnaround + frozen ground ice physics!)
     const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const speedMult = p.crouching ? 0.52 : p.blocking ? 0.55 : 1.0;
+    const speedMult = p.crouching ? 0.55 : p.blocking ? 0.58 : 1.0;
     const targetVx = moveDir * GAME_CONFIG.PLAYER_SPEED * speedMult;
 
-    const isOnIce = standingPlat?.def.type === 'ice';
+    const isOnIce = standingPlat?.def.type === 'ice' || (standingPlat?.frozenTimer ?? 0) > 0;
+    const iceFactor = isOnIce ? Math.min(mapFriction, 0.16) : 1;
     const baseAccel = p.grounded
-      ? GAME_CONFIG.PLAYER_GROUND_ACCEL * (isOnIce ? mapFriction : 1)
+      ? GAME_CONFIG.PLAYER_GROUND_ACCEL * iceFactor
       : GAME_CONFIG.PLAYER_AIR_ACCEL;
 
     const currentVx = body.velocity.x;
     let nextVx = currentVx;
     if (moveDir !== 0) {
-      // Smoothly accelerate toward targetVx, but preserve higher knockback momentum
-      if (Math.abs(currentVx) <= Math.abs(targetVx) || Math.sign(currentVx) !== moveDir) {
-        nextVx = currentVx + (targetVx - currentVx) * Math.min(1, baseAccel * 0.35);
+      // Extra snappy turnaround when reversing direction on solid ground
+      const reversing = Math.sign(currentVx) !== 0 && Math.sign(currentVx) !== moveDir;
+      const accelBoost = reversing && !isOnIce ? 1.45 : 1.0;
+      if (Math.abs(currentVx) <= Math.abs(targetVx) || reversing) {
+        nextVx = currentVx + (targetVx - currentVx) * Math.min(1, baseAccel * 0.42 * accelBoost);
       } else {
-        // Gentle drag when flying fast from knockback
         nextVx = currentVx * 0.985;
       }
     } else {
-      // Deceleration / friction
-      const drag = p.grounded ? (isOnIce ? 0.982 : 0.78) : 0.98;
+      const drag = p.grounded ? (isOnIce ? 0.985 : 0.72) : 0.975;
       nextVx = currentVx * drag;
       if (Math.abs(nextVx) < 0.08) nextVx = 0;
     }
 
     let nextVy = body.velocity.y;
 
-    // Fast fall when crouching in air
-    if (p.crouching && !p.grounded && nextVy < 14) {
-      nextVy += 0.45;
+    // Wall slide: slows falling when pressing against a platform side
+    if (wallTouch !== 0 && nextVy > 3.2 && moveDir === wallTouch) {
+      nextVy = 3.2;
     }
 
-    // Jump with coyote time & jump buffer
-    if (input.jump && !p.prevJumpHeld) {
+    // Variable jump height: releasing jump early gives crisp short-hops!
+    if (!input.jump && p.prevJumpHeld && nextVy < -5.5) {
+      nextVy *= 0.62;
+    }
+
+    // Fast fall when crouching in air
+    if (p.crouching && !p.grounded && nextVy < 15) {
+      nextVy += 0.55;
+    }
+
+    // Jump: Ground (coyote + buffer), Wall-Jump, or Double Jump!
+    const jumpJustPressed = input.jump && !p.prevJumpHeld;
+    if (jumpJustPressed) {
       p.jumpBufferedAt = now;
     }
     const canCoyoteJump = now - p.lastGroundedAt <= GAME_CONFIG.COYOTE_TIME_MS;
     const hasBufferedJump = now - p.jumpBufferedAt <= GAME_CONFIG.JUMP_BUFFER_MS;
+
     if (canCoyoteJump && hasBufferedJump) {
       nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY;
       p.lastGroundedAt = 0;
       p.jumpBufferedAt = 0;
       p.grounded = false;
+      p.jumpsLeft = 1;
+      this.pendingEvents.push({
+        type: 'jump',
+        x: body.position.x,
+        y: body.position.y + GAME_CONFIG.PLAYER_HEIGHT / 2,
+        playerId: p.id,
+      });
+    } else if (jumpJustPressed && wallTouch !== 0) {
+      // Wall Jump! Kick away from wall and upward
+      nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY * 0.95;
+      nextVx = -wallTouch * GAME_CONFIG.PLAYER_SPEED * 1.15;
+      p.jumpBufferedAt = 0;
+      p.jumpsLeft = 1;
+      this.pendingEvents.push({
+        type: 'jump',
+        x: body.position.x + wallTouch * 12,
+        y: body.position.y,
+        playerId: p.id,
+      });
+    } else if (jumpJustPressed && p.jumpsLeft > 0) {
+      // Double Jump in mid-air!
+      nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY * 0.92;
+      p.jumpsLeft -= 1;
+      p.jumpBufferedAt = 0;
       this.pendingEvents.push({
         type: 'jump',
         x: body.position.x,
@@ -636,6 +717,7 @@ export class GameRoom {
       nextVy = GAME_CONFIG.PLAYER_JUMP_VELOCITY * 1.42;
       p.lastGroundedAt = 0;
       p.grounded = false;
+      p.jumpsLeft = 1;
       this.pendingEvents.push({
         type: 'jump',
         x: body.position.x,
@@ -902,6 +984,8 @@ export class GameRoom {
         maxAmmo: weaponDef.ammo,
         attackAnim: Math.round(p.attackAnim * 100) / 100,
         hurtTimer: Math.round(p.hurtTimer * 100) / 100,
+        frozenTimer: Math.round(p.frozenTimer * 100) / 100,
+        burnTimer: Math.round(p.burnTimer * 100) / 100,
         score: p.score,
         isBot: p.isBot,
         ackSeq: this.lastAckSeq.get(p.id) ?? 0,
