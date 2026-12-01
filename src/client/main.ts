@@ -17,8 +17,14 @@ const predictor = new LocalPredictor();
 let currentRoomState: RoomState | null = null;
 let prevAttackHeld = false;
 
+function shouldUsePrediction(): boolean {
+  // Host runs locally at 0ms (never needs prediction!).
+  // Guests on fast UDP (<50ms) render smooth interpolated state directly without any teleporting!
+  return !network.isHost && network.pingMs > 50;
+}
+
 function computeAimAngle(): number {
-  const predPos = predictor.getPredictedPosition();
+  const predPos = shouldUsePrediction() ? predictor.getPredictedPosition() : null;
   const latest = network.getLatestSnapshot();
   const localPlayer = latest?.players.find((p) => p.id === network.playerId);
 
@@ -31,6 +37,7 @@ function computeAimAngle(): number {
 }
 
 function tryTriggerLocalAttackFeedback(aimAngle: number): void {
+  if (network.isHost) return; // Host already gets authoritative events at 0ms
   const latest = network.getLatestSnapshot();
   if (!latest || latest.phase !== 'playing') return;
   const me = latest.players.find((p) => p.id === network.playerId);
@@ -45,9 +52,11 @@ function tryTriggerLocalAttackFeedback(aimAngle: number): void {
   predictor.lastLocalAttackAt = now;
   predictor.localAttackAnim = 1.0;
 
-  const predPos = predictor.getPredictedPosition() ?? { x: me.x, y: me.y };
-  const originX = predPos.x + Math.cos(aimAngle) * 18;
-  const originY = predPos.y - 6 + Math.sin(aimAngle) * 18;
+  const predPos = shouldUsePrediction() ? predictor.getPredictedPosition() : null;
+  const px = predPos?.x ?? me.x;
+  const py = predPos?.y ?? me.y;
+  const originX = px + Math.cos(aimAngle) * 18;
+  const originY = py - 6 + Math.sin(aimAngle) * 18;
   renderer.triggerLocalAttack(originX, originY, aimAngle, me.weapon);
 }
 
@@ -55,7 +64,6 @@ const input = new InputManager(
   canvas,
   () => sound.unlock(),
   () => {
-    // Immediate peek dispatch for discrete actions without breaking 1:1 fixed tick seq
     if (!currentRoomState || currentRoomState.phase === 'lobby') return;
     const aimAngle = computeAimAngle();
     const peek = input.peekInput(aimAngle);
@@ -115,11 +123,13 @@ network.onRoomState = (state) => {
 };
 
 network.onEvents = (events) => {
-  renderer.processEvents(events, network.playerId);
+  // On Host, play all authoritative events directly (0ms).
+  // On Guest, skip local shoot/melee/jump only if we already played them locally.
+  renderer.processEvents(events, network.isHost ? null : network.playerId);
 };
 
 network.onSnapshot = (snapshot) => {
-  if (network.playerId) {
+  if (network.playerId && shouldUsePrediction()) {
     predictor.reconcile(snapshot, network.playerId, network.pingMs);
   }
 };
@@ -139,22 +149,23 @@ function gameLoop(now: number): void {
 
   if (interpSnapshot && latestSnapshot && currentRoomState && currentRoomState.phase !== 'lobby') {
     simAccumMs += dtMs;
+    const usePred = shouldUsePrediction();
 
-    // Step local prediction & send input 1:1 at exact 60 Hz
     while (simAccumMs >= FIXED_DT_MS) {
       simAccumMs -= FIXED_DT_MS;
       const aimAngle = computeAimAngle();
       const packet = input.consumeInput(aimAngle);
       network.sendInput(packet);
 
-      if (latestSnapshot.phase === 'playing') {
-        const res = predictor.stepFixed(packet, latestSnapshot.platforms, latestSnapshot.mapId);
-        if (res.jumped || res.bounced) {
-          const pos = predictor.getPredictedPosition();
-          if (pos) renderer.triggerLocalJump(pos.x, pos.y + GAME_CONFIG.PLAYER_HEIGHT / 2);
+      if (latestSnapshot.phase === 'playing' && !network.isHost) {
+        if (usePred) {
+          const res = predictor.stepFixed(packet, latestSnapshot.platforms, latestSnapshot.mapId);
+          if (res.jumped || res.bounced) {
+            const pos = predictor.getPredictedPosition();
+            if (pos) renderer.triggerLocalJump(pos.x, pos.y + GAME_CONFIG.PLAYER_HEIGHT / 2);
+          }
         }
 
-        // Instant local attack feedback for automatic weapons & clicks
         const me = latestSnapshot.players.find((p) => p.id === network.playerId);
         if (me && me.alive && !packet.block) {
           const wDef = WEAPONS[me.weapon];
@@ -171,9 +182,10 @@ function gameLoop(now: number): void {
 
     const liveAim = computeAimAngle();
     const liveInput = input.peekInput(liveAim);
-    const renderSnapshot = network.playerId
-      ? predictor.applyToSnapshot(interpSnapshot, network.playerId, liveInput)
-      : interpSnapshot;
+    const renderSnapshot =
+      network.playerId && usePred
+        ? predictor.applyToSnapshot(interpSnapshot, network.playerId, liveInput)
+        : interpSnapshot;
 
     renderer.render(renderSnapshot, network.playerId, dtSec);
     ui.updateHUD(
@@ -181,7 +193,8 @@ function gameLoop(now: number): void {
       network.playerId,
       currentRoomState.hostId === network.playerId,
       renderer.killFeed,
-      network.pingMs
+      network.pingMs,
+      network.isHost
     );
   } else {
     simAccumMs = 0;

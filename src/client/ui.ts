@@ -126,7 +126,7 @@ export class UIController {
   }
 
   public setConnectionStatus(connected: boolean): void {
-    this.connStatus.textContent = connected ? 'Online' : 'Conectando...';
+    this.connStatus.textContent = connected ? 'P2P UDP Pronto' : 'Desconectado';
     this.connStatus.className = `status-pill ${connected ? 'online' : 'offline'}`;
   }
 
@@ -201,10 +201,11 @@ export class UIController {
     localPlayerId: string | null,
     isHost: boolean,
     killFeed: KillFeedItem[],
-    pingMs = 0
+    pingMs = 0,
+    isP2PHost = false
   ): void {
     const mapDef = MAPS[snapshot.mapId];
-    const pingText = pingMs > 0 ? ` · ${pingMs}ms` : '';
+    const pingText = isP2PHost ? ' · HOST 0ms' : pingMs > 0 ? ` · UDP ${pingMs}ms` : '';
     this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}${pingText}`;
 
     // Scoreboard

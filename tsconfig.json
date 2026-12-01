@@ -16,5 +16,5 @@
       "@shared/*": ["src/shared/*"]
     }
   },
-  "include": ["src/client/**/*.ts", "src/shared/**/*.ts", "tests/**/*.ts"]
+  "include": ["src/client/**/*.ts", "src/shared/**/*.ts", "src/server/game.ts", "src/server/physics.ts", "src/server/combat.ts", "tests/**/*.ts"]
 }

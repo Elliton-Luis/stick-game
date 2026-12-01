@@ -1,11 +1,10 @@
-import { io, type Socket } from 'socket.io-client';
+import Peer, { type DataConnection } from 'peerjs';
+import { GameRoom } from '../server/game.js';
 import type {
-  ClientToServerEvents,
   GameSnapshot,
   MapId,
   PlayerInput,
   RoomState,
-  ServerToClientEvents,
 } from '../shared/types.js';
 
 interface TimedSnapshot {
@@ -13,15 +12,57 @@ interface TimedSnapshot {
   snapshot: GameSnapshot;
 }
 
+type CtrlMsg =
+  | { type: 'join'; name: string }
+  | { type: 'join_ack'; ok: boolean; code?: string; playerId?: string; error?: string }
+  | { type: 'room_state'; state: RoomState }
+  | { type: 'toggle_ready' }
+  | { type: 'leave' }
+  | { type: 'ping'; sentAt: number }
+  | { type: 'pong'; sentAt: number };
+
+type UdpMsg =
+  | { type: 'input'; input: PlayerInput }
+  | { type: 'snapshot'; snapshot: GameSnapshot };
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PEER_PREFIX = 'stick-chaos-v1-';
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};
+
+function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  }
+  return code;
+}
+
 export class NetworkClient {
-  private socket: Socket<ServerToClientEvents, ClientToServerEvents>;
+  private peer: Peer | null = null;
+  private hostRoom: GameRoom | null = null;
+  private peerCtrlConns: Map<string, DataConnection> = new Map();
+  private peerUdpConns: Map<string, DataConnection> = new Map();
+
+  // Guest connections to host
+  private hostCtrlConn: DataConnection | null = null;
+  private hostUdpConn: DataConnection | null = null;
+
   public playerId: string | null = null;
   public roomCode: string | null = null;
-  public connected = false;
+  public isHost = false;
+  public connected = true;
   public pingMs = 0;
 
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
   private snapshotBuffer: TimedSnapshot[] = [];
-  private readonly interpDelayMs = 34;
+  private readonly interpDelayMs = 24;
 
   public onRoomState: ((state: RoomState) => void) | null = null;
   public onEvents: ((events: GameSnapshot['events']) => void) | null = null;
@@ -29,118 +70,357 @@ export class NetworkClient {
   public onConnectionChange: ((connected: boolean) => void) | null = null;
 
   constructor() {
-    this.socket = io({
-      transports: ['websocket', 'polling'],
-      upgrade: true,
-      reconnectionAttempts: 10,
-    });
-
-    this.socket.on('connect', () => {
-      this.connected = true;
-      this.playerId = this.socket.id ?? null;
-      this.onConnectionChange?.(true);
-      this.measurePing();
-    });
-
-    setInterval(() => {
-      if (this.connected) this.measurePing();
-    }, 2500);
-
-    this.socket.on('disconnect', () => {
-      this.connected = false;
-      this.onConnectionChange?.(false);
-    });
-
-    this.socket.on('room_state', (state) => {
-      this.roomCode = state.code;
-      this.onRoomState?.(state);
-    });
-
-    this.socket.on('game_snapshot', (snapshot) => {
-      if (snapshot.events.length > 0) {
-        this.onEvents?.(snapshot.events);
-      }
-      this.onSnapshot?.(snapshot);
-      this.snapshotBuffer.push({
-        receivedAt: performance.now(),
-        snapshot,
-      });
-      if (this.snapshotBuffer.length > 8) {
-        this.snapshotBuffer.shift();
-      }
-    });
+    // Pure P2P: ready immediately with zero server cold-start!
+    queueMicrotask(() => this.onConnectionChange?.(true));
   }
 
-  public createRoom(name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
-    return new Promise((resolve) => {
-      this.socket.emit('create_room', { name }, (res) => {
-        if (res.ok && res.code) {
-          this.roomCode = res.code;
-          this.playerId = res.playerId ?? this.socket.id ?? null;
-          this.snapshotBuffer = [];
-        }
-        resolve(res);
-      });
-    });
-  }
+  private cleanup(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.hostRoom) {
+      this.hostRoom.stopLoop();
+      this.hostRoom = null;
+    }
+    for (const c of this.peerCtrlConns.values()) c.close();
+    for (const c of this.peerUdpConns.values()) c.close();
+    this.peerCtrlConns.clear();
+    this.peerUdpConns.clear();
 
-  public joinRoom(code: string, name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
-    return new Promise((resolve) => {
-      this.socket.emit('join_room', { code, name }, (res) => {
-        if (res.ok && res.code) {
-          this.roomCode = res.code;
-          this.playerId = res.playerId ?? this.socket.id ?? null;
-          this.snapshotBuffer = [];
-        }
-        resolve(res);
-      });
-    });
-  }
+    this.hostCtrlConn?.close();
+    this.hostUdpConn?.close();
+    this.hostCtrlConn = null;
+    this.hostUdpConn = null;
 
-  public leaveRoom(): void {
-    this.socket.emit('leave_room');
+    this.peer?.destroy();
+    this.peer = null;
     this.roomCode = null;
+    this.playerId = null;
+    this.isHost = false;
+    this.pingMs = 0;
     this.snapshotBuffer = [];
   }
 
+  public createRoom(name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+    this.cleanup();
+
+    return new Promise((resolve) => {
+      const code = generateRoomCode();
+      const hostPeerId = `${PEER_PREFIX}${code}`;
+      const peer = new Peer(hostPeerId, { config: RTC_CONFIG });
+      this.peer = peer;
+
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.cleanup();
+          resolve({ ok: false, error: 'Tempo esgotado ao criar sala P2P. Tente novamente.' });
+        }
+      }, 10000);
+
+      peer.on('open', (id) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+
+        this.isHost = true;
+        this.roomCode = code;
+        this.playerId = id;
+        this.pingMs = 0;
+
+        const room = new GameRoom(
+          code,
+          id,
+          (state) => {
+            this.onRoomState?.(state);
+            const msg: CtrlMsg = { type: 'room_state', state };
+            for (const conn of this.peerCtrlConns.values()) {
+              if (conn.open) conn.send(msg);
+            }
+          },
+          (snapshot) => {
+            this.handleIncomingSnapshot(snapshot);
+            const msg: UdpMsg = { type: 'snapshot', snapshot };
+            for (const [peerId, ctrlConn] of this.peerCtrlConns.entries()) {
+              const udpConn = this.peerUdpConns.get(peerId);
+              if (udpConn && udpConn.open) {
+                udpConn.send(msg);
+              } else if (ctrlConn.open) {
+                ctrlConn.send(msg);
+              }
+            }
+          }
+        );
+
+        this.hostRoom = room;
+        room.addPlayer(id, name);
+        this.setupHostPeerListeners(peer, room);
+        resolve({ ok: true, code });
+      });
+
+      peer.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          this.cleanup();
+          resolve({ ok: false, error: `Erro P2P: ${err.type || err.message}` });
+        }
+      });
+    });
+  }
+
+  private setupHostPeerListeners(peer: Peer, room: GameRoom): void {
+    peer.on('connection', (conn) => {
+      const peerId = conn.peer;
+
+      if (conn.label === 'udp') {
+        this.peerUdpConns.set(peerId, conn);
+        conn.on('data', (raw) => {
+          const msg = raw as UdpMsg;
+          if (msg && msg.type === 'input') {
+            room.setInput(peerId, msg.input);
+          }
+        });
+        conn.on('close', () => {
+          this.peerUdpConns.delete(peerId);
+        });
+        return;
+      }
+
+      // Reliable control channel
+      this.peerCtrlConns.set(peerId, conn);
+      conn.on('data', (raw) => {
+        const msg = raw as CtrlMsg | UdpMsg;
+        if (!msg) return;
+
+        if (msg.type === 'join') {
+          if (room.phase !== 'lobby') {
+            conn.send({
+              type: 'join_ack',
+              ok: false,
+              error: 'Esta partida já está em andamento.',
+            } satisfies CtrlMsg);
+            return;
+          }
+          const added = room.addPlayer(peerId, msg.name);
+          if (!added) {
+            conn.send({
+              type: 'join_ack',
+              ok: false,
+              error: 'A sala está cheia (máximo 8 jogadores).',
+            } satisfies CtrlMsg);
+            return;
+          }
+          conn.send({
+            type: 'join_ack',
+            ok: true,
+            code: room.code,
+            playerId: peerId,
+          } satisfies CtrlMsg);
+          conn.send({ type: 'room_state', state: room.getRoomState() } satisfies CtrlMsg);
+        } else if (msg.type === 'toggle_ready') {
+          room.toggleReady(peerId);
+        } else if (msg.type === 'leave') {
+          room.removePlayer(peerId);
+          conn.close();
+        } else if (msg.type === 'ping') {
+          conn.send({ type: 'pong', sentAt: msg.sentAt } satisfies CtrlMsg);
+        } else if (msg.type === 'input') {
+          room.setInput(peerId, msg.input);
+        }
+      });
+
+      conn.on('close', () => {
+        this.peerCtrlConns.delete(peerId);
+        this.peerUdpConns.delete(peerId);
+        room.removePlayer(peerId);
+      });
+    });
+  }
+
+  public joinRoom(rawCode: string, name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+    this.cleanup();
+    const code = rawCode.trim().toUpperCase();
+    const hostPeerId = `${PEER_PREFIX}${code}`;
+
+    return new Promise((resolve) => {
+      const peer = new Peer({ config: RTC_CONFIG });
+      this.peer = peer;
+
+      let settled = false;
+      const fail = (error: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        this.cleanup();
+        resolve({ ok: false, error });
+      };
+
+      const timeout = setTimeout(() => {
+        fail('Sala não encontrada ou o anfitrião está atrás de um firewall restrito.');
+      }, 10000);
+
+      peer.on('open', (myId) => {
+        this.playerId = myId;
+        this.isHost = false;
+
+        // 1. Reliable control channel
+        const ctrl = peer.connect(hostPeerId, { label: 'ctrl', reliable: true });
+        this.hostCtrlConn = ctrl;
+
+        // 2. Unreliable, unordered WebRTC UDP channel for 0-head-of-line-blocking gameplay!
+        const udp = peer.connect(hostPeerId, { label: 'udp', reliable: false });
+        this.hostUdpConn = udp;
+
+        ctrl.on('open', () => {
+          ctrl.send({ type: 'join', name } satisfies CtrlMsg);
+        });
+
+        ctrl.on('data', (raw) => {
+          const msg = raw as CtrlMsg | UdpMsg;
+          if (!msg) return;
+
+          if (msg.type === 'join_ack') {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            if (!msg.ok) {
+              this.cleanup();
+              resolve({ ok: false, error: msg.error ?? 'Não foi possível entrar na sala.' });
+              return;
+            }
+            this.roomCode = code;
+            this.playerId = msg.playerId ?? myId;
+            this.startPingLoop();
+            resolve({ ok: true, code });
+          } else if (msg.type === 'room_state') {
+            this.onRoomState?.(msg.state);
+          } else if (msg.type === 'pong') {
+            this.pingMs = Math.max(1, Math.round(performance.now() - msg.sentAt));
+          } else if (msg.type === 'snapshot') {
+            this.handleIncomingSnapshot(msg.snapshot);
+          }
+        });
+
+        udp.on('data', (raw) => {
+          const msg = raw as UdpMsg;
+          if (msg && msg.type === 'snapshot') {
+            this.handleIncomingSnapshot(msg.snapshot);
+          }
+        });
+
+        ctrl.on('close', () => {
+          if (!settled) {
+            fail('Conexão com a sala encerrada.');
+          } else {
+            this.onConnectionChange?.(false);
+          }
+        });
+      });
+
+      peer.on('error', (err) => {
+        if (err.type === 'peer-unavailable') {
+          fail('Sala não encontrada. Verifique o código.');
+        } else {
+          fail(`Erro P2P: ${err.type || err.message}`);
+        }
+      });
+    });
+  }
+
+  private startPingLoop(): void {
+    const sendPing = () => {
+      if (this.hostCtrlConn?.open) {
+        this.hostCtrlConn.send({ type: 'ping', sentAt: performance.now() } satisfies CtrlMsg);
+      }
+    };
+    sendPing();
+    this.pingTimer = setInterval(sendPing, 2000);
+  }
+
+  private handleIncomingSnapshot(snapshot: GameSnapshot): void {
+    // Drop out-of-order UDP snapshots!
+    const last = this.snapshotBuffer[this.snapshotBuffer.length - 1];
+    if (last && snapshot.tick <= last.snapshot.tick && snapshot.roundNumber === last.snapshot.roundNumber) {
+      return;
+    }
+
+    if (snapshot.events.length > 0) {
+      this.onEvents?.(snapshot.events);
+    }
+    this.onSnapshot?.(snapshot);
+    this.snapshotBuffer.push({
+      receivedAt: performance.now(),
+      snapshot,
+    });
+    if (this.snapshotBuffer.length > 8) {
+      this.snapshotBuffer.shift();
+    }
+  }
+
+  public leaveRoom(): void {
+    if (!this.isHost && this.hostCtrlConn?.open) {
+      this.hostCtrlConn.send({ type: 'leave' } satisfies CtrlMsg);
+    }
+    this.cleanup();
+    this.onConnectionChange?.(true);
+  }
+
   public toggleReady(): void {
-    this.socket.emit('toggle_ready');
+    if (this.isHost && this.hostRoom && this.playerId) {
+      this.hostRoom.toggleReady(this.playerId);
+    } else if (this.hostCtrlConn?.open) {
+      this.hostCtrlConn.send({ type: 'toggle_ready' } satisfies CtrlMsg);
+    }
   }
 
   public selectMap(mapId: MapId | 'random'): void {
-    this.socket.emit('select_map', mapId);
+    if (this.isHost && this.hostRoom) {
+      this.hostRoom.setPreferredMap(mapId);
+    }
   }
 
-  public addBot(): Promise<{ ok: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      this.socket.emit('add_bot', (res) => resolve(res));
-    });
+  public async addBot(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isHost || !this.hostRoom) {
+      return { ok: false, error: 'Apenas o anfitrião pode adicionar bots.' };
+    }
+    const bot = this.hostRoom.addBot();
+    return bot ? { ok: true } : { ok: false, error: 'Sala cheia ou partida já iniciada.' };
   }
 
   public removeBot(): void {
-    this.socket.emit('remove_bot');
+    if (this.isHost && this.hostRoom) {
+      this.hostRoom.removeLastBot();
+    }
   }
 
-  public startGame(): Promise<{ ok: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      this.socket.emit('start_game', (res) => resolve(res));
-    });
+  public async startGame(): Promise<{ ok: boolean; error?: string }> {
+    if (!this.isHost || !this.hostRoom || !this.playerId) {
+      return { ok: false, error: 'Apenas o anfitrião pode iniciar a partida.' };
+    }
+    return this.hostRoom.startGame(this.playerId);
   }
 
   public rematch(): void {
-    this.socket.emit('rematch');
-  }
-
-  private measurePing(): void {
-    const sentAt = performance.now();
-    this.socket.emit('ping_check', sentAt, (echoed) => {
-      this.pingMs = Math.round(performance.now() - echoed);
-    });
+    if (this.isHost && this.hostRoom && this.playerId) {
+      this.hostRoom.rematch(this.playerId);
+    }
   }
 
   public sendInput(input: PlayerInput): void {
-    if (!this.connected || !this.roomCode) return;
-    this.socket.volatile.emit('player_input', input);
+    if (this.isHost && this.hostRoom && this.playerId) {
+      // Host runs physics locally: 0ms latency!
+      this.hostRoom.setInput(this.playerId, input);
+      return;
+    }
+    const msg: UdpMsg = { type: 'input', input };
+    if (this.hostUdpConn?.open) {
+      this.hostUdpConn.send(msg);
+    } else if (this.hostCtrlConn?.open) {
+      this.hostCtrlConn.send(msg);
+    }
   }
 
   public getLatestSnapshot(): GameSnapshot | null {
@@ -151,11 +431,10 @@ export class NetworkClient {
   public getInterpolatedSnapshot(): GameSnapshot | null {
     const buf = this.snapshotBuffer;
     if (buf.length === 0) return null;
-    if (buf.length === 1) return buf[0].snapshot;
+    // Host renders local simulation directly with zero artificial delay!
+    if (this.isHost || buf.length === 1) return buf[buf.length - 1].snapshot;
 
     const renderTime = performance.now() - this.interpDelayMs;
-
-    // Find bracketing snapshots
     let prev = buf[0];
     let next = buf[buf.length - 1];
 
@@ -174,7 +453,6 @@ export class NetworkClient {
     const span = next.receivedAt - prev.receivedAt;
     const t = span > 0 ? Math.max(0, Math.min(1, (renderTime - prev.receivedAt) / span)) : 1;
 
-    // Interpolate players smoothly
     const prevPlayers = new Map(prev.snapshot.players.map((p) => [p.id, p]));
     const interpPlayers = next.snapshot.players.map((np) => {
       const pp = prevPlayers.get(np.id);
@@ -186,7 +464,6 @@ export class NetworkClient {
       };
     });
 
-    // Interpolate projectiles
     const prevProjs = new Map(prev.snapshot.projectiles.map((p) => [p.id, p]));
     const interpProjs = next.snapshot.projectiles.map((np) => {
       const pp = prevProjs.get(np.id);
@@ -198,7 +475,6 @@ export class NetworkClient {
       };
     });
 
-    // Interpolate pickups
     const prevPickups = new Map(prev.snapshot.pickups.map((p) => [p.id, p]));
     const interpPickups = next.snapshot.pickups.map((np) => {
       const pp = prevPickups.get(np.id);
