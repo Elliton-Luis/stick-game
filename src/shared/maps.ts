@@ -1,0 +1,231 @@
+import type { MapId } from './types.js';
+
+export interface PlatformDef {
+  id: string;
+  x: number; // center x
+  y: number; // center y
+  width: number;
+  height: number;
+  type: 'solid' | 'ice' | 'bridge' | 'wall';
+  angle?: number;
+  hp?: number; // for destructible bridge segments
+}
+
+export interface SpawnPoint {
+  x: number;
+  y: number;
+}
+
+export interface MapDefinition {
+  id: MapId;
+  name: string;
+  description: string;
+  theme: {
+    bgTop: string;
+    bgBottom: string;
+    platformFill: string;
+    platformStroke: string;
+    accent: string;
+  };
+  friction: number; // ground acceleration multiplier (lower = slipperier)
+  hasLava?: boolean;
+  lavaStartY?: number;
+  lavaRiseSpeed?: number; // px per second
+  lavaMinY?: number;
+  platforms: PlatformDef[];
+  spawns: SpawnPoint[];
+  weaponDropZones: { x: number; y: number }[];
+}
+
+export const MAPS: Record<MapId, MapDefinition> = {
+  classic: {
+    id: 'classic',
+    name: 'Clássico',
+    description: 'Plataformas fixas em diferentes alturas.',
+    theme: {
+      bgTop: '#161b2e',
+      bgBottom: '#252d4a',
+      platformFill: '#3b476b',
+      platformStroke: '#6c7db3',
+      accent: '#ffa502',
+    },
+    friction: 1.0,
+    platforms: [
+      // Main lower center platform
+      { id: 'c_main', x: 640, y: 590, width: 520, height: 28, type: 'solid' },
+      // Side lower platforms
+      { id: 'c_left_low', x: 210, y: 500, width: 220, height: 24, type: 'solid' },
+      { id: 'c_right_low', x: 1070, y: 500, width: 220, height: 24, type: 'solid' },
+      // Mid floating platforms
+      { id: 'c_left_mid', x: 390, y: 375, width: 210, height: 22, type: 'solid' },
+      { id: 'c_right_mid', x: 890, y: 375, width: 210, height: 22, type: 'solid' },
+      // Top crown platform
+      { id: 'c_top', x: 640, y: 240, width: 260, height: 22, type: 'solid' },
+    ],
+    spawns: [
+      { x: 450, y: 530 },
+      { x: 830, y: 530 },
+      { x: 210, y: 440 },
+      { x: 1070, y: 440 },
+      { x: 390, y: 315 },
+      { x: 890, y: 315 },
+      { x: 570, y: 180 },
+      { x: 710, y: 180 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 120 },
+      { x: 390, y: 200 },
+      { x: 890, y: 200 },
+      { x: 210, y: 300 },
+      { x: 1070, y: 300 },
+      { x: 640, y: 420 },
+    ],
+  },
+
+  volcano: {
+    id: 'volcano',
+    name: 'Vulcão',
+    description: 'A lava sobe conforme a rodada avança. Suba ou queime!',
+    theme: {
+      bgTop: '#1f0c0c',
+      bgBottom: '#4a1510',
+      platformFill: '#3b2422',
+      platformStroke: '#d35400',
+      accent: '#ff4757',
+    },
+    friction: 1.0,
+    hasLava: true,
+    lavaStartY: 700,
+    lavaRiseSpeed: 18,
+    lavaMinY: 270,
+    platforms: [
+      // Bottom rocks (submerged first)
+      { id: 'v_bot_l', x: 320, y: 610, width: 240, height: 26, type: 'solid' },
+      { id: 'v_bot_r', x: 960, y: 610, width: 240, height: 26, type: 'solid' },
+      { id: 'v_bot_c', x: 640, y: 545, width: 200, height: 24, type: 'solid' },
+      // Mid ledges
+      { id: 'v_mid_l', x: 220, y: 455, width: 190, height: 22, type: 'solid' },
+      { id: 'v_mid_r', x: 1060, y: 455, width: 190, height: 22, type: 'solid' },
+      { id: 'v_mid_cl', x: 460, y: 380, width: 180, height: 22, type: 'solid' },
+      { id: 'v_mid_cr', x: 820, y: 380, width: 180, height: 22, type: 'solid' },
+      // Upper refuge
+      { id: 'v_top_l', x: 310, y: 265, width: 170, height: 22, type: 'solid' },
+      { id: 'v_top_r', x: 970, y: 265, width: 170, height: 22, type: 'solid' },
+      { id: 'v_peak', x: 640, y: 205, width: 240, height: 24, type: 'solid' },
+    ],
+    spawns: [
+      { x: 320, y: 550 },
+      { x: 960, y: 550 },
+      { x: 640, y: 485 },
+      { x: 220, y: 395 },
+      { x: 1060, y: 395 },
+      { x: 460, y: 320 },
+      { x: 820, y: 320 },
+      { x: 640, y: 145 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 90 },
+      { x: 310, y: 140 },
+      { x: 970, y: 140 },
+      { x: 460, y: 240 },
+      { x: 820, y: 240 },
+    ],
+  },
+
+  bridge: {
+    id: 'bridge',
+    name: 'Ponte',
+    description: 'Estrutura frágil que pode desabar durante a luta.',
+    theme: {
+      bgTop: '#141e30',
+      bgBottom: '#243b55',
+      platformFill: '#5c4033',
+      platformStroke: '#c49a6c',
+      accent: '#f39c12',
+    },
+    friction: 1.0,
+    platforms: [
+      // Left & Right stone anchors
+      { id: 'b_anchor_l', x: 140, y: 470, width: 200, height: 34, type: 'solid' },
+      { id: 'b_anchor_r', x: 1140, y: 470, width: 200, height: 34, type: 'solid' },
+      // Destructible bridge segments spanning between anchors
+      { id: 'b_seg_1', x: 315, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      { id: 'b_seg_2', x: 445, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      { id: 'b_seg_3', x: 575, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      { id: 'b_seg_4', x: 705, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      { id: 'b_seg_5', x: 835, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      { id: 'b_seg_6', x: 965, y: 470, width: 130, height: 22, type: 'bridge', hp: 55 },
+      // Upper catwalk (also partially destructible)
+      { id: 'b_up_l', x: 380, y: 310, width: 180, height: 20, type: 'solid' },
+      { id: 'b_up_c', x: 640, y: 290, width: 170, height: 20, type: 'bridge', hp: 40 },
+      { id: 'b_up_r', x: 900, y: 310, width: 180, height: 20, type: 'solid' },
+    ],
+    spawns: [
+      { x: 140, y: 400 },
+      { x: 1140, y: 400 },
+      { x: 380, y: 410 },
+      { x: 900, y: 410 },
+      { x: 575, y: 410 },
+      { x: 705, y: 410 },
+      { x: 380, y: 250 },
+      { x: 900, y: 250 },
+    ],
+    weaponDropZones: [
+      { x: 380, y: 180 },
+      { x: 640, y: 160 },
+      { x: 900, y: 180 },
+      { x: 480, y: 350 },
+      { x: 800, y: 350 },
+    ],
+  },
+
+  ice: {
+    id: 'ice',
+    name: 'Gelo',
+    description: 'Plataformas escorregadias com atrito reduzido.',
+    theme: {
+      bgTop: '#0f2027',
+      bgBottom: '#2c5364',
+      platformFill: '#74b9ff',
+      platformStroke: '#dfe6e9',
+      accent: '#00d2d3',
+    },
+    friction: 0.16,
+    platforms: [
+      // Wide slippery main rink
+      { id: 'i_main', x: 640, y: 585, width: 660, height: 28, type: 'ice' },
+      // Side ice ledges
+      { id: 'i_left', x: 200, y: 455, width: 210, height: 22, type: 'ice' },
+      { id: 'i_right', x: 1080, y: 455, width: 210, height: 22, type: 'ice' },
+      // Center elevated ice
+      { id: 'i_mid', x: 640, y: 405, width: 320, height: 22, type: 'ice' },
+      // Upper ice shelves
+      { id: 'i_top_l', x: 370, y: 265, width: 200, height: 20, type: 'ice' },
+      { id: 'i_top_r', x: 910, y: 265, width: 200, height: 20, type: 'ice' },
+    ],
+    spawns: [
+      { x: 460, y: 525 },
+      { x: 820, y: 525 },
+      { x: 640, y: 525 },
+      { x: 200, y: 395 },
+      { x: 1080, y: 395 },
+      { x: 640, y: 345 },
+      { x: 370, y: 205 },
+      { x: 910, y: 205 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 140 },
+      { x: 370, y: 150 },
+      { x: 910, y: 150 },
+      { x: 200, y: 280 },
+      { x: 1080, y: 280 },
+    ],
+  },
+};
+
+export const MAP_LIST: MapId[] = ['classic', 'volcano', 'bridge', 'ice'];
+
+export function getNextMap(current: MapId): MapId {
+  const idx = MAP_LIST.indexOf(current);
+  return MAP_LIST[(idx + 1) % MAP_LIST.length];
+}

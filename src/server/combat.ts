@@ -1,0 +1,487 @@
+import Matter from 'matter-js';
+import { GAME_CONFIG } from '../shared/config.js';
+import { WEAPONS } from '../shared/weapons.js';
+import type { GameEvent, ProjectileSnapshot, WeaponId } from '../shared/types.js';
+import type { PhysicsWorld } from './physics.js';
+
+export interface ServerPlayer {
+  id: string;
+  name: string;
+  color: string;
+  isBot: boolean;
+  ready: boolean;
+  score: number;
+  hp: number;
+  alive: boolean;
+  crouching: boolean;
+  blocking: boolean;
+  blockStamina: number;
+  grounded: boolean;
+  lastGroundedAt: number;
+  jumpBufferedAt: number;
+  facing: 1 | -1;
+  aimAngle: number;
+  weapon: WeaponId;
+  ammo: number;
+  lastFireAt: number;
+  attackAnim: number;
+  hurtTimer: number;
+  lastDamagerId: string | null;
+  lastDamagedAt: number;
+  body: Matter.Body | null;
+  prevAttackHeld: boolean;
+  prevPickupHeld: boolean;
+  prevThrowHeld: boolean;
+  prevJumpHeld: boolean;
+}
+
+export interface ServerProjectile {
+  id: string;
+  ownerId: string;
+  weapon: WeaponId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  knockback: number;
+  radius: number;
+  lifeMs: number;
+  isRocket: boolean;
+  isThrownWeapon: boolean;
+  rotation: number;
+  spin: number;
+  gravityScale: number;
+}
+
+let projectileCounter = 0;
+
+export function normalizeAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+export class CombatSystem {
+  public projectiles: ServerProjectile[] = [];
+
+  public reset(): void {
+    this.projectiles = [];
+  }
+
+  public tryAttack(
+    attacker: ServerPlayer,
+    players: Map<string, ServerPlayer>,
+    physics: PhysicsWorld,
+    events: GameEvent[],
+    now: number
+  ): void {
+    if (!attacker.alive || !attacker.body || attacker.blocking) return;
+
+    const weaponDef = WEAPONS[attacker.weapon];
+    if (now - attacker.lastFireAt < weaponDef.fireRateMs) return;
+
+    // Out of ammo check (fists have ammo === -1)
+    if (weaponDef.ammo !== -1 && attacker.ammo <= 0) {
+      return;
+    }
+
+    attacker.lastFireAt = now;
+    attacker.attackAnim = 1.0;
+
+    if (weaponDef.ammo !== -1) {
+      attacker.ammo = Math.max(0, attacker.ammo - 1);
+    }
+
+    const originX = attacker.body.position.x + Math.cos(attacker.aimAngle) * 18;
+    const originY = attacker.body.position.y - 6 + Math.sin(attacker.aimAngle) * 18;
+
+    // Apply recoil to attacker (negative recoil = forward lunge, like katana)
+    if (weaponDef.recoil !== 0) {
+      const rx = -Math.cos(attacker.aimAngle) * weaponDef.recoil;
+      const ry = -Math.sin(attacker.aimAngle) * weaponDef.recoil * 0.7;
+      Matter.Body.setVelocity(attacker.body, {
+        x: attacker.body.velocity.x + rx,
+        y: attacker.body.velocity.y + ry,
+      });
+    }
+
+    if (weaponDef.category === 'melee') {
+      events.push({
+        type: 'melee',
+        x: originX,
+        y: originY,
+        angle: attacker.aimAngle,
+        weapon: attacker.weapon,
+        playerId: attacker.id,
+      });
+      this.resolveMelee(attacker, players, physics, events, now);
+    } else {
+      events.push({
+        type: 'shoot',
+        x: originX,
+        y: originY,
+        angle: attacker.aimAngle,
+        weapon: attacker.weapon,
+        playerId: attacker.id,
+      });
+      this.spawnProjectiles(attacker, originX, originY);
+    }
+  }
+
+  private resolveMelee(
+    attacker: ServerPlayer,
+    players: Map<string, ServerPlayer>,
+    physics: PhysicsWorld,
+    events: GameEvent[],
+    now: number
+  ): void {
+    if (!attacker.body) return;
+    const weaponDef = WEAPONS[attacker.weapon];
+    const range = weaponDef.meleeRange ?? 50;
+    const halfArc = (weaponDef.meleeArc ?? 1.4) / 2;
+    const ax = attacker.body.position.x;
+    const ay = attacker.body.position.y - 4;
+
+    for (const target of players.values()) {
+      if (target.id === attacker.id || !target.alive || !target.body) continue;
+      const dx = target.body.position.x - ax;
+      const dy = target.body.position.y - ay;
+      const dist = Math.hypot(dx, dy);
+      if (dist > range + 18) continue;
+
+      const angleToTarget = Math.atan2(dy, dx);
+      const diff = Math.abs(normalizeAngle(angleToTarget - attacker.aimAngle));
+      if (diff <= halfArc || dist < 24) {
+        const dirX = Math.cos(attacker.aimAngle);
+        const dirY = Math.sin(attacker.aimAngle) - 0.35; // slight upward pop!
+        const norm = Math.hypot(dirX, dirY) || 1;
+        this.applyDamage(
+          target,
+          attacker,
+          weaponDef.damage,
+          (dirX / norm) * weaponDef.knockback,
+          (dirY / norm) * weaponDef.knockback,
+          attacker.weapon,
+          events,
+          now
+        );
+      }
+    }
+
+    // Hammer & heavy melee can also crack bridge segments underneath/in front
+    if (attacker.weapon === 'hammer' || attacker.weapon === 'katana') {
+      const checkX = ax + Math.cos(attacker.aimAngle) * (range * 0.7);
+      const checkY = ay + Math.sin(attacker.aimAngle) * (range * 0.7) + 18;
+      const plat = physics.pointHitsPlatform(checkX, checkY);
+      if (plat && plat.def.type === 'bridge') {
+        const dmg = attacker.weapon === 'hammer' ? 35 : 10;
+        if (physics.damageBridge(plat.def.id, dmg)) {
+          events.push({
+            type: 'bridge_break',
+            x: plat.body.position.x,
+            y: plat.body.position.y,
+            width: plat.def.width,
+          });
+        }
+      }
+    }
+  }
+
+  private spawnProjectiles(attacker: ServerPlayer, originX: number, originY: number): void {
+    const weaponDef = WEAPONS[attacker.weapon];
+    const pellets = weaponDef.pellets ?? 1;
+    const spread = weaponDef.spread ?? 0;
+    const speed = weaponDef.projectileSpeed ?? 20;
+
+    for (let i = 0; i < pellets; i++) {
+      const angleOffset = (Math.random() - 0.5) * spread;
+      const angle = attacker.aimAngle + angleOffset;
+      const speedJitter = pellets > 1 ? 0.9 + Math.random() * 0.2 : 1;
+
+      this.projectiles.push({
+        id: `p_${++projectileCounter}`,
+        ownerId: attacker.id,
+        weapon: attacker.weapon,
+        x: originX,
+        y: originY,
+        vx: Math.cos(angle) * speed * speedJitter,
+        vy: Math.sin(angle) * speed * speedJitter,
+        damage: weaponDef.damage,
+        knockback: weaponDef.knockback,
+        radius: weaponDef.projectileRadius ?? 4,
+        lifeMs: weaponDef.id === 'rocket' ? 3500 : 1800,
+        isRocket: weaponDef.id === 'rocket',
+        isThrownWeapon: false,
+        rotation: angle,
+        spin: 0,
+        gravityScale: weaponDef.id === 'rocket' ? 0.02 : 0.015,
+      });
+    }
+  }
+
+  public throwWeapon(attacker: ServerPlayer, events: GameEvent[]): void {
+    if (!attacker.alive || !attacker.body || attacker.weapon === 'fists') return;
+
+    const thrownWeapon = attacker.weapon;
+    const originX = attacker.body.position.x + Math.cos(attacker.aimAngle) * 20;
+    const originY = attacker.body.position.y - 8 + Math.sin(attacker.aimAngle) * 20;
+
+    this.projectiles.push({
+      id: `p_${++projectileCounter}`,
+      ownerId: attacker.id,
+      weapon: thrownWeapon,
+      x: originX,
+      y: originY,
+      vx: Math.cos(attacker.aimAngle) * GAME_CONFIG.THROWN_WEAPON_SPEED + attacker.body.velocity.x * 0.3,
+      vy: Math.sin(attacker.aimAngle) * GAME_CONFIG.THROWN_WEAPON_SPEED - 2.5,
+      damage: GAME_CONFIG.THROWN_WEAPON_DAMAGE,
+      knockback: GAME_CONFIG.THROWN_WEAPON_KNOCKBACK,
+      radius: 11,
+      lifeMs: 2400,
+      isRocket: false,
+      isThrownWeapon: true,
+      rotation: attacker.aimAngle,
+      spin: attacker.facing * 0.35,
+      gravityScale: 0.42,
+    });
+
+    attacker.weapon = 'fists';
+    attacker.ammo = -1;
+
+    events.push({
+      type: 'throw',
+      playerId: attacker.id,
+      weapon: thrownWeapon,
+      x: originX,
+      y: originY,
+    });
+  }
+
+  public updateProjectiles(
+    dtMs: number,
+    players: Map<string, ServerPlayer>,
+    physics: PhysicsWorld,
+    events: GameEvent[],
+    now: number
+  ): void {
+    const stepScale = dtMs / (1000 / 60);
+
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      proj.lifeMs -= dtMs;
+      if (proj.lifeMs <= 0) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      proj.vy += GAME_CONFIG.GRAVITY * proj.gravityScale * 0.5 * stepScale;
+      proj.rotation = proj.isThrownWeapon
+        ? proj.rotation + proj.spin * stepScale
+        : Math.atan2(proj.vy, proj.vx);
+
+      // Sub-step movement to prevent fast bullets (sniper!) from tunneling
+      const speed = Math.hypot(proj.vx, proj.vy) * stepScale;
+      const steps = Math.max(1, Math.ceil(speed / 10));
+      let destroyed = false;
+
+      for (let s = 0; s < steps; s++) {
+        proj.x += (proj.vx * stepScale) / steps;
+        proj.y += (proj.vy * stepScale) / steps;
+
+        // Out of world bounds
+        if (
+          proj.x < -GAME_CONFIG.KILL_ZONE_PADDING ||
+          proj.x > GAME_CONFIG.WORLD_WIDTH + GAME_CONFIG.KILL_ZONE_PADDING ||
+          proj.y < -GAME_CONFIG.KILL_ZONE_PADDING ||
+          proj.y > GAME_CONFIG.WORLD_HEIGHT + GAME_CONFIG.KILL_ZONE_PADDING
+        ) {
+          destroyed = true;
+          break;
+        }
+
+        // Check platform collision
+        const hitPlat = physics.pointHitsPlatform(proj.x, proj.y);
+        if (hitPlat) {
+          if (proj.isRocket) {
+            this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now);
+          } else if (hitPlat.def.type === 'bridge') {
+            if (physics.damageBridge(hitPlat.def.id, proj.damage * 0.45)) {
+              events.push({
+                type: 'bridge_break',
+                x: hitPlat.body.position.x,
+                y: hitPlat.body.position.y,
+                width: hitPlat.def.width,
+              });
+            }
+          }
+          destroyed = true;
+          break;
+        }
+
+        // Check player collision
+        for (const target of players.values()) {
+          if (target.id === proj.ownerId || !target.alive || !target.body) continue;
+          const b = target.body.bounds;
+          const pad = proj.radius;
+          if (
+            proj.x >= b.min.x - pad &&
+            proj.x <= b.max.x + pad &&
+            proj.y >= b.min.y - pad &&
+            proj.y <= b.max.y + pad
+          ) {
+            if (proj.isRocket) {
+              this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now);
+            } else {
+              const attacker = players.get(proj.ownerId) ?? null;
+              const vNorm = Math.hypot(proj.vx, proj.vy) || 1;
+              this.applyDamage(
+                target,
+                attacker,
+                proj.damage,
+                (proj.vx / vNorm) * proj.knockback,
+                (proj.vy / vNorm) * proj.knockback - 2.2,
+                proj.weapon,
+                events,
+                now
+              );
+            }
+            destroyed = true;
+            break;
+          }
+        }
+
+        if (destroyed) break;
+      }
+
+      if (destroyed) {
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  public explode(
+    x: number,
+    y: number,
+    ownerId: string,
+    players: Map<string, ServerPlayer>,
+    physics: PhysicsWorld,
+    events: GameEvent[],
+    now: number
+  ): void {
+    const rocketDef = WEAPONS.rocket;
+    const radius = rocketDef.explosionRadius ?? 135;
+    const maxDamage = rocketDef.explosionDamage ?? 55;
+    const maxKnockback = rocketDef.explosionKnockback ?? 22;
+    const attacker = players.get(ownerId) ?? null;
+
+    events.push({ type: 'explosion', x, y, radius });
+
+    // Damage & launch players
+    for (const target of players.values()) {
+      if (!target.alive || !target.body) continue;
+      const dx = target.body.position.x - x;
+      const dy = target.body.position.y - y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= radius) {
+        const falloff = 1 - (dist / radius) * 0.7;
+        const dirX = dist > 1 ? dx / dist : 0;
+        const dirY = dist > 1 ? dy / dist : -1;
+        const kb = maxKnockback * falloff;
+        // Rocket jumping / self blast does slightly less self-damage
+        const dmg = maxDamage * falloff * (target.id === ownerId ? 0.6 : 1);
+        this.applyDamage(
+          target,
+          attacker,
+          dmg,
+          dirX * kb,
+          dirY * kb - 5.5 * falloff,
+          'rocket',
+          events,
+          now
+        );
+      }
+    }
+
+    // Damage bridge segments in blast radius
+    for (const plat of physics.platforms.values()) {
+      if (plat.def.type !== 'bridge' || plat.collapsed) continue;
+      const dx = plat.body.position.x - x;
+      const dy = plat.body.position.y - y;
+      if (Math.hypot(dx, dy) <= radius + plat.def.width * 0.45) {
+        if (physics.damageBridge(plat.def.id, 65)) {
+          events.push({
+            type: 'bridge_break',
+            x: plat.body.position.x,
+            y: plat.body.position.y,
+            width: plat.def.width,
+          });
+        }
+      }
+    }
+  }
+
+  public applyDamage(
+    target: ServerPlayer,
+    attacker: ServerPlayer | null,
+    rawDamage: number,
+    kbX: number,
+    kbY: number,
+    weapon: WeaponId,
+    events: GameEvent[],
+    now: number
+  ): void {
+    if (!target.alive || !target.body) return;
+
+    const blocked = target.blocking && target.blockStamina > 5;
+    const damage = Math.round(
+      rawDamage * (blocked ? GAME_CONFIG.BLOCK_DAMAGE_MULTIPLIER : 1)
+    );
+    const kbMult = blocked ? GAME_CONFIG.BLOCK_KNOCKBACK_MULTIPLIER : 1;
+
+    if (blocked) {
+      target.blockStamina = Math.max(0, target.blockStamina - rawDamage * 0.9);
+    }
+
+    target.hp = Math.max(0, target.hp - damage);
+    target.hurtTimer = blocked ? 0.08 : 0.18;
+
+    if (attacker && attacker.id !== target.id) {
+      target.lastDamagerId = attacker.id;
+      target.lastDamagedAt = now;
+    }
+
+    Matter.Body.setVelocity(target.body, {
+      x: target.body.velocity.x + kbX * kbMult,
+      y: target.body.velocity.y + kbY * kbMult,
+    });
+
+    events.push({
+      type: 'hit',
+      x: target.body.position.x,
+      y: target.body.position.y - 6,
+      damage,
+      weapon,
+      blocked,
+      attackerId: attacker?.id ?? '',
+      targetId: target.id,
+    });
+  }
+
+  public getProjectileSnapshots(): ProjectileSnapshot[] {
+    return this.projectiles.map((p) => ({
+      id: p.id,
+      ownerId: p.ownerId,
+      weapon: p.weapon,
+      x: Math.round(p.x * 10) / 10,
+      y: Math.round(p.y * 10) / 10,
+      vx: Math.round(p.vx * 10) / 10,
+      vy: Math.round(p.vy * 10) / 10,
+      radius: p.radius,
+      isRocket: p.isRocket,
+      isThrownWeapon: p.isThrownWeapon,
+      rotation: Math.round(p.rotation * 100) / 100,
+    }));
+  }
+}

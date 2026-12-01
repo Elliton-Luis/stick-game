@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stick Chaos — Luta Multiplayer 2D</title>
+  <style>
+    :root {
+      --bg: #0d111d;
+      --panel: rgba(20, 26, 44, 0.92);
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #ffa502;
+      --accent-hover: #ffb732;
+      --danger: #ff4757;
+      --success: #2ed573;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #game-canvas {
+      display: block;
+      position: fixed;
+      inset: 0;
+      cursor: crosshair;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Overlay screens */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 30%, rgba(37, 45, 74, 0.85), rgba(13, 17, 29, 0.96));
+      z-index: 20;
+      padding: 16px;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+    }
+
+    .logo {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    .logo h1 {
+      font-size: 2.6rem;
+      font-weight: 900;
+      letter-spacing: -1px;
+      background: linear-gradient(135deg, #ffd32a, #ff6b35, #ff4757);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .logo p {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-top: 4px;
+    }
+
+    .status-pill {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .status-pill.online { background: rgba(46, 213, 115, 0.18); color: var(--success); }
+    .status-pill.offline { background: rgba(255, 71, 87, 0.18); color: var(--danger); }
+
+    label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 12px 14px;
+      background: rgba(10, 14, 24, 0.8);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 1rem;
+      outline: none;
+      user-select: text;
+    }
+
+    input:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      transition: transform 0.08s ease, background 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #0d111d;
+      width: 100%;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+    }
+    .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+
+    .btn-success {
+      background: var(--success);
+      color: #0d111d;
+    }
+
+    .btn-ready.is-ready {
+      background: var(--success);
+      color: #0d111d;
+    }
+
+    .divider {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.78rem;
+      margin: 14px 0;
+      position: relative;
+    }
+
+    .error-msg {
+      background: rgba(255, 71, 87, 0.18);
+      border: 1px solid rgba(255, 71, 87, 0.4);
+      color: #ff8a95;
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      margin-top: 12px;
+      text-align: center;
+    }
+
+    .controls-hint {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .controls-hint kbd {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-weight: 700;
+      font-size: 0.72rem;
+      margin-right: 4px;
+    }
+
+    /* Lobby */
+    .room-code-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(10, 14, 24, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+    }
+
+    #lobby-code {
+      font-size: 2rem;
+      font-weight: 900;
+      letter-spacing: 6px;
+      color: var(--accent);
+    }
+
+    .player-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 16px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .player-row, .final-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 0.92rem;
+    }
+
+    .color-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .player-name {
+      flex: 1;
+      font-weight: 600;
+    }
+
+    .badge {
+      font-size: 0.68rem;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    .badge.host { background: rgba(255, 165, 2, 0.22); color: var(--accent); }
+    .badge.bot { background: rgba(165, 94, 234, 0.25); color: #c59bff; }
+    .badge.ready { background: rgba(46, 213, 115, 0.2); color: var(--success); }
+    .badge.waiting { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
+
+    /* In-game HUD */
+    #hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .hud-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    #hud-scores {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .score-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      background: rgba(13, 17, 29, 0.78);
+      border-left: 3px solid #fff;
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .score-chip.dead {
+      opacity: 0.45;
+      text-decoration: line-through;
+    }
+
+    .score-chip .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .score-chip .spts {
+      color: var(--accent);
+      margin-left: 4px;
+    }
+
+    .hud-right-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    #hud-map {
+      background: rgba(13, 17, 29, 0.78);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    #btn-mute {
+      background: rgba(13, 17, 29, 0.78);
+      color: var(--text);
+      padding: 6px 10px;
+      font-size: 1rem;
+    }
+
+    #hud-killfeed {
+      position: fixed;
+      top: 58px;
+      right: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      align-items: flex-end;
+    }
+
+    .kf-item {
+      background: rgba(13, 17, 29, 0.8);
+      border-left: 3px solid #fff;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .hud-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+
+    .weapon-panel {
+      background: rgba(13, 17, 29, 0.82);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 12px;
+      min-width: 190px;
+    }
+
+    #hud-weapon {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    #hud-ammo {
+      font-size: 0.85rem;
+      color: var(--text);
+      margin-top: 2px;
+    }
+
+    .stamina-wrap {
+      margin-top: 8px;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    #hud-stamina-bar {
+      height: 100%;
+      width: 100%;
+      background: #74b9ff;
+      transition: width 0.08s linear;
+    }
+
+    #center-banner {
+      position: fixed;
+      top: 38%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      z-index: 15;
+      text-shadow: 0 6px 24px rgba(0, 0, 0, 0.8);
+    }
+
+    .banner-title {
+      font-size: 2.6rem;
+      font-weight: 900;
+      color: #ffd32a;
+    }
+
+    .banner-sub {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: #ffffff;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Main Menu -->
+  <div id="menu-screen" class="overlay">
+    <div class="card">
+      <div class="logo">
+        <h1>STICK CHAOS</h1>
+        <p>Luta multiplayer 2D frenética direto no navegador</p>
+        <span id="conn-status" class="status-pill offline">Conectando...</span>
+      </div>
+
+      <div class="field">
+        <label for="player-name">Seu Apelido</label>
+        <input id="player-name" type="text" maxlength="16" placeholder="Ex: StickMaster" />
+      </div>
+
+      <button id="btn-create" class="btn-primary">Criar Nova Sala</button>
+
+      <div class="divider">— ou entre com um código —</div>
+
+      <div class="row">
+        <input id="room-code-input" type="text" maxlength="6" placeholder="CÓDIGO" style="text-transform:uppercase; letter-spacing:3px; font-weight:800; text-align:center;" />
+        <button id="btn-join" class="btn-secondary" style="white-space:nowrap;">Entrar</button>
+      </div>
+
+      <div id="menu-error" class="error-msg hidden"></div>
+
+      <div class="controls-hint">
+        <div><kbd>A</kbd><kbd>D</kbd> Mover</div>
+        <div><kbd>W</kbd> Pular · <kbd>S</kbd> Abaixar</div>
+        <div><kbd>Clique Esq</kbd> Atacar</div>
+        <div><kbd>Clique Dir</kbd> Defender</div>
+        <div><kbd>E</kbd> Pegar arma</div>
+        <div><kbd>Q</kbd> Arremessar arma</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lobby Screen -->
+  <div id="lobby-screen" class="overlay hidden">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h2 style="font-size:1.3rem;">Sala de Espera</h2>
+        <button id="btn-leave" class="btn-secondary" style="padding:7px 12px; font-size:0.82rem;">Sair</button>
+      </div>
+
+      <div class="room-code-box">
+        <div>
+          <div style="font-size:0.7rem; color:var(--muted); text-transform:uppercase;">Código da Sala</div>
+          <div id="lobby-code">----</div>
+        </div>
+        <button id="btn-copy-code" class="btn-secondary" style="padding:8px 12px; font-size:0.82rem;">Copiar link</button>
+      </div>
+
+      <label>Jogadores (2 a 8 · Primeiro a 5 pontos vence)</label>
+      <div id="lobby-players" class="player-list"></div>
+
+      <div id="host-controls" class="field">
+        <label for="map-select">Mapa Inicial</label>
+        <div class="row" style="margin-bottom:10px;">
+          <select id="map-select">
+            <option value="random">Aleatório</option>
+            <option value="classic">Clássico</option>
+            <option value="volcano">Vulcão (Lava subindo)</option>
+            <option value="bridge">Ponte (Desabamento)</option>
+            <option value="ice">Gelo (Escorregadio)</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="btn-add-bot" class="btn-secondary" style="flex:1;">+ Bot</button>
+          <button id="btn-remove-bot" class="btn-secondary" style="flex:1;">- Bot</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="btn-ready" class="btn-secondary btn-ready" style="flex:1;">Marcar Pronto</button>
+        <button id="btn-start" class="btn-primary" style="flex:1;">Iniciar Partida</button>
+      </div>
+
+      <div id="lobby-error" class="error-msg hidden"></div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div id="hud-scores"></div>
+      <div class="hud-right-top">
+        <div id="hud-map">Rodada 1</div>
+        <button id="btn-mute" title="Alternar som">🔊</button>
+      </div>
+    </div>
+
+    <div id="hud-killfeed"></div>
+
+    <div class="hud-bottom">
+      <div class="weapon-panel">
+        <div id="hud-weapon">Punhos</div>
+        <div id="hud-ammo">∞</div>
+        <div class="stamina-wrap" title="Escudo (Botão Direito)">
+          <div id="hud-stamina-bar"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Round Countdown / Winner Banner -->
+  <div id="center-banner" class="hidden"></div>
+
+  <!-- Match End Overlay -->
+  <div id="match-end-overlay" class="overlay hidden">
+    <div class="card">
+      <h2 id="winner-name" style="text-align:center; font-size:1.7rem; color:#ffd32a; margin-bottom:16px;"></h2>
+      <div id="final-scores" class="player-list"></div>
+      <div class="row">
+        <button id="btn-rematch" class="btn-primary" style="flex:1;">Jogar Novamente</button>
+        <button id="btn-leave-end" class="btn-secondary" style="flex:1;">Sair</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>
