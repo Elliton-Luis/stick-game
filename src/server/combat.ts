@@ -26,6 +26,7 @@ export interface ServerPlayer {
   ammo: number;
   lastFireAt: number;
   attackAnim: number;
+  chargeLevel: number;
   hurtTimer: number;
   frozenTimer: number;
   burnTimer: number;
@@ -87,7 +88,8 @@ export class CombatSystem {
     players: Map<string, ServerPlayer>,
     physics: PhysicsWorld,
     events: GameEvent[],
-    now: number
+    now: number,
+    chargeLevel = 0
   ): void {
     if (!attacker.alive || !attacker.body || attacker.blocking) return;
 
@@ -109,10 +111,12 @@ export class CombatSystem {
     const originX = attacker.body.position.x + Math.cos(attacker.aimAngle) * 18;
     const originY = attacker.body.position.y - 6 + Math.sin(attacker.aimAngle) * 18;
 
-    // Apply recoil to attacker (negative recoil = forward lunge, like katana)
-    if (weaponDef.recoil !== 0) {
-      const rx = -Math.cos(attacker.aimAngle) * weaponDef.recoil;
-      const ry = -Math.sin(attacker.aimAngle) * weaponDef.recoil * 0.7;
+    // Apply recoil to attacker (charged hammer lunges slightly forward!)
+    const effectiveRecoil =
+      attacker.weapon === 'hammer' && chargeLevel > 0.35 ? -4.5 * chargeLevel : weaponDef.recoil;
+    if (effectiveRecoil !== 0) {
+      const rx = -Math.cos(attacker.aimAngle) * effectiveRecoil;
+      const ry = -Math.sin(attacker.aimAngle) * effectiveRecoil * 0.7;
       Matter.Body.setVelocity(attacker.body, {
         x: attacker.body.velocity.x + rx,
         y: attacker.body.velocity.y + ry,
@@ -128,7 +132,7 @@ export class CombatSystem {
         weapon: attacker.weapon,
         playerId: attacker.id,
       });
-      this.resolveMelee(attacker, players, physics, events, now);
+      this.resolveMelee(attacker, players, physics, events, now, chargeLevel);
     } else {
       events.push({
         type: 'shoot',
@@ -147,15 +151,20 @@ export class CombatSystem {
     players: Map<string, ServerPlayer>,
     physics: PhysicsWorld,
     events: GameEvent[],
-    now: number
+    now: number,
+    chargeLevel = 0
   ): void {
     if (!attacker.body) return;
     const weaponDef = WEAPONS[attacker.weapon];
-    const range = weaponDef.meleeRange ?? 50;
-    const halfArc = (weaponDef.meleeArc ?? 1.4) / 2;
+    const charge = Math.max(0, Math.min(1, chargeLevel));
+    const range = (weaponDef.meleeRange ?? 50) + charge * 26;
+    const halfArc = ((weaponDef.meleeArc ?? 1.4) + charge * 0.5) / 2;
     const ax = attacker.body.position.x;
     const ay = attacker.body.position.y - 4;
+    const dmgMult = 1 + charge * 1.15;
+    const kbMult = 1 + charge * 2.2; // Charged hammer sends enemies into orbit!
 
+    let hitSomeone = false;
     for (const target of players.values()) {
       if (target.id === attacker.id || !target.alive || !target.body) continue;
       const dx = target.body.position.x - ax;
@@ -165,22 +174,33 @@ export class CombatSystem {
 
       const angleToTarget = Math.atan2(dy, dx);
       const diff = Math.abs(normalizeAngle(angleToTarget - attacker.aimAngle));
-      if (diff <= halfArc || dist < 24) {
+      if (diff <= halfArc || dist < 26) {
+        hitSomeone = true;
         const dirX = Math.cos(attacker.aimAngle);
-        const upwardBoost = attacker.weapon === 'frying_pan' ? -0.72 : -0.35;
+        const upwardBoost = attacker.weapon === 'frying_pan' ? -0.72 : charge > 0.35 ? -0.55 : -0.35;
         const dirY = Math.sin(attacker.aimAngle) + upwardBoost;
         const norm = Math.hypot(dirX, dirY) || 1;
         this.applyDamage(
           target,
           attacker,
-          weaponDef.damage,
-          (dirX / norm) * weaponDef.knockback,
-          (dirY / norm) * weaponDef.knockback,
+          weaponDef.damage * dmgMult,
+          (dirX / norm) * weaponDef.knockback * kbMult,
+          (dirY / norm) * weaponDef.knockback * kbMult,
           attacker.weapon,
           events,
           now
         );
       }
+    }
+
+    // Shockwave burst when unleashing a charged hammer smash!
+    if (attacker.weapon === 'hammer' && charge > 0.5 && hitSomeone) {
+      events.push({
+        type: 'explosion',
+        x: ax + Math.cos(attacker.aimAngle) * 34,
+        y: ay + Math.sin(attacker.aimAngle) * 34,
+        radius: 95 + charge * 50,
+      });
     }
 
     // Hammer, frying pan & katana can also crack bridge segments underneath/in front
@@ -189,7 +209,7 @@ export class CombatSystem {
       const checkY = ay + Math.sin(attacker.aimAngle) * (range * 0.7) + 18;
       const plat = physics.pointHitsPlatform(checkX, checkY);
       if (plat && plat.def.type === 'bridge') {
-        const dmg = attacker.weapon === 'katana' ? 10 : 35;
+        const dmg = attacker.weapon === 'katana' ? 10 : 35 + charge * 60;
         if (physics.damageBridge(plat.def.id, dmg)) {
           events.push({
             type: 'bridge_break',

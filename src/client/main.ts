@@ -44,6 +44,7 @@ function tryTriggerLocalAttackFeedback(aimAngle: number): void {
   if (!me || !me.alive) return;
 
   const weaponDef = WEAPONS[me.weapon];
+  if (me.weapon === 'hammer') return; // Hammer fires on release after charging!
   if (weaponDef.ammo !== -1 && me.ammo <= 0) return;
 
   const now = performance.now();

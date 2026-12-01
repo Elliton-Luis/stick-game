@@ -686,14 +686,17 @@ export class GameRenderer {
       }
     }, 4.5);
 
-    // Aiming arm + Weapon
+    // Aiming arm + Weapon (with wind-up pull-back & trembling when charging hammer!)
+    const charge = p.chargeLevel ?? 0;
+    const windupOffset = charge > 0 ? -charge * 1.65 * p.facing : 0;
     const swingOffset =
       WEAPONS[p.weapon].category === 'melee'
         ? Math.sin(p.attackAnim * Math.PI) * 1.45 * p.facing
         : 0;
     const recoilOffset =
       WEAPONS[p.weapon].category === 'ranged' ? p.attackAnim * 7 : 0;
-    const armAngle = p.aimAngle + swingOffset;
+    const tremble = charge > 0.2 ? Math.sin(this.animTime * 65) * charge * 0.08 : 0;
+    const armAngle = p.aimAngle + swingOffset + windupOffset + tremble;
     const armLen = p.weapon === 'fists' ? 16 + Math.sin(p.attackAnim * Math.PI) * 14 : 15 - recoilOffset;
     const handX = shoulderX + Math.cos(armAngle) * armLen;
     const handY = shoulderY + Math.sin(armAngle) * armLen;
@@ -707,6 +710,20 @@ export class GameRenderer {
     // Draw equipped weapon in hand
     if (p.weapon !== 'fists') {
       this.drawWeaponGraphic(ctx, p.weapon, handX, handY, armAngle);
+      // Glowing golden/lightning aura on charging hammer!
+      if (p.weapon === 'hammer' && charge > 0.05) {
+        const headX2 = handX + Math.cos(armAngle) * 26;
+        const headY2 = handY + Math.sin(armAngle) * 26;
+        const auraR = 12 + charge * 22 + Math.sin(this.animTime * 30) * 3;
+        const grad = ctx.createRadialGradient(headX2, headY2, 3, headX2, headY2, auraR);
+        grad.addColorStop(0, charge >= 0.95 ? 'rgba(255,255,255,0.95)' : 'rgba(255, 211, 42, 0.85)');
+        grad.addColorStop(0.6, 'rgba(255, 107, 53, 0.55)');
+        grad.addColorStop(1, 'rgba(255, 71, 87, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(headX2, headY2, auraR, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (p.attackAnim > 0.1) {
       ctx.fillStyle = '#ffd32a';
       ctx.beginPath();
@@ -832,6 +849,15 @@ export class GameRenderer {
     const hpPct = Math.max(0, p.hp / p.maxHp);
     ctx.fillStyle = hpPct > 0.5 ? '#2ed573' : hpPct > 0.25 ? '#ffa502' : '#ff4757';
     ctx.fillRect(barX, barY, barW * hpPct, barH);
+
+    // Charge meter bar when charging hammer!
+    if ((p.chargeLevel ?? 0) > 0.02) {
+      const cY = barY + barH + 3;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.fillRect(barX - 1, cY - 1, barW + 2, 5);
+      ctx.fillStyle = p.chargeLevel >= 0.95 ? '#ffffff' : p.chargeLevel > 0.5 ? '#ff6b35' : '#ffd32a';
+      ctx.fillRect(barX, cY, barW * p.chargeLevel, 3);
+    }
 
     // Name label
     ctx.font = 'bold 11px Inter, system-ui, sans-serif';

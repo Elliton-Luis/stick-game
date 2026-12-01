@@ -117,6 +117,7 @@ export class GameRoom {
       ammo: -1,
       lastFireAt: 0,
       attackAnim: 0,
+      chargeLevel: 0,
       hurtTimer: 0,
       frozenTimer: 0,
       burnTimer: 0,
@@ -324,6 +325,7 @@ export class GameRoom {
       p.weapon = 'fists';
       p.ammo = -1;
       p.attackAnim = 0;
+      p.chargeLevel = 0;
       p.hurtTimer = 0;
       p.frozenTimer = 0;
       p.burnTimer = 0;
@@ -593,6 +595,7 @@ export class GameRoom {
     if (p.frozenTimer > 0) {
       p.blocking = false;
       p.crouching = false;
+      p.chargeLevel = 0;
       const iceVx = body.velocity.x * (p.grounded ? 0.985 : 0.992);
       const iceVy = bouncedOnPad ? GAME_CONFIG.PLAYER_JUMP_VELOCITY * 1.42 : body.velocity.y;
       Matter.Body.setVelocity(body, { x: iceVx, y: iceVy });
@@ -735,14 +738,28 @@ export class GameRoom {
 
     // Throw weapon (Q)
     if (input.throwWeapon && !p.prevThrowHeld) {
+      p.chargeLevel = 0;
       this.combat.throwWeapon(p, this.pendingEvents);
     }
 
-    // Attack (Left click)
+    // Attack (Left click) — Hammer supports HOLD to charge mega-knockback smash!
     const weaponDef = WEAPONS[p.weapon];
-    const wantsAttack = weaponDef.automatic ? input.attack : input.attack && !p.prevAttackHeld;
-    if (wantsAttack) {
-      this.combat.tryAttack(p, this.players, this.physics, this.pendingEvents, now);
+    if (p.weapon === 'hammer') {
+      if (input.attack && !p.blocking && p.ammo > 0) {
+        p.chargeLevel = Math.min(1, p.chargeLevel + dtSec * 0.85);
+      } else if (!input.attack && p.prevAttackHeld && p.chargeLevel > 0) {
+        const releasedCharge = p.chargeLevel;
+        p.chargeLevel = 0;
+        this.combat.tryAttack(p, this.players, this.physics, this.pendingEvents, now, releasedCharge);
+      } else {
+        p.chargeLevel = 0;
+      }
+    } else {
+      p.chargeLevel = 0;
+      const wantsAttack = weaponDef.automatic ? input.attack : input.attack && !p.prevAttackHeld;
+      if (wantsAttack) {
+        this.combat.tryAttack(p, this.players, this.physics, this.pendingEvents, now);
+      }
     }
 
     p.prevAttackHeld = input.attack;
@@ -983,6 +1000,7 @@ export class GameRoom {
         ammo: p.ammo,
         maxAmmo: weaponDef.ammo,
         attackAnim: Math.round(p.attackAnim * 100) / 100,
+        chargeLevel: Math.round(p.chargeLevel * 100) / 100,
         hurtTimer: Math.round(p.hurtTimer * 100) / 100,
         frozenTimer: Math.round(p.frozenTimer * 100) / 100,
         burnTimer: Math.round(p.burnTimer * 100) / 100,

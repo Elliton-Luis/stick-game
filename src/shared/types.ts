@@ -73,6 +73,7 @@ export interface PlayerSnapshot {
   ammo: number;
   maxAmmo: number;
   attackAnim: number; // 0..1 progress of swing/recoil
+  chargeLevel: number; // 0..1 charge progress (hammer!)
   hurtTimer: number; // >0 flashes white/red
   frozenTimer: number; // >0 encased in ice block!
   burnTimer: number; // >0 on fire!

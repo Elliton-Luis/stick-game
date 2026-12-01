@@ -143,7 +143,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   hammer: {
     id: 'hammer',
-    name: 'Martelo',
+    name: 'Martelo Carregável',
     category: 'melee',
     damage: 32,
     knockback: 24.0,
