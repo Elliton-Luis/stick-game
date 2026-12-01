@@ -90,6 +90,9 @@ export class LocalPredictor {
 
     const ackSeq = serverPlayer.ackSeq ?? 0;
     this.pending = this.pending.filter((item) => item.input.seq > ackSeq);
+    if (this.pending.length > 18) {
+      this.pending = this.pending.slice(-18);
+    }
 
     // Start from authoritative server state and replay unacknowledged inputs 1:1
     const replayed: PredState = {
@@ -121,7 +124,7 @@ export class LocalPredictor {
       return;
     }
 
-    if (dist > 110) {
+    if (dist > 260) {
       this.renderOffsetX = 0;
       this.renderOffsetY = 0;
     } else {
