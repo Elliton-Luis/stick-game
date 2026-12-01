@@ -18,6 +18,7 @@ export class NetworkClient {
   public playerId: string | null = null;
   public roomCode: string | null = null;
   public connected = false;
+  public pingMs = 0;
 
   private snapshotBuffer: TimedSnapshot[] = [];
   private readonly interpDelayMs = 34;
@@ -38,7 +39,12 @@ export class NetworkClient {
       this.connected = true;
       this.playerId = this.socket.id ?? null;
       this.onConnectionChange?.(true);
+      this.measurePing();
     });
+
+    setInterval(() => {
+      if (this.connected) this.measurePing();
+    }, 2500);
 
     this.socket.on('disconnect', () => {
       this.connected = false;
@@ -123,6 +129,13 @@ export class NetworkClient {
 
   public rematch(): void {
     this.socket.emit('rematch');
+  }
+
+  private measurePing(): void {
+    const sentAt = performance.now();
+    this.socket.emit('ping_check', sentAt, (echoed) => {
+      this.pingMs = Math.round(performance.now() - echoed);
+    });
   }
 
   public sendInput(input: PlayerInput): void {

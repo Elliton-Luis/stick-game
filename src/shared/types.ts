@@ -167,6 +167,7 @@ export interface ClientToServerEvents {
   select_map: (mapId: MapId | 'random') => void;
   player_input: (input: PlayerInput) => void;
   rematch: () => void;
+  ping_check: (sentAt: number, cb: (sentAt: number) => void) => void;
 }
 
 export interface ServerToClientEvents {

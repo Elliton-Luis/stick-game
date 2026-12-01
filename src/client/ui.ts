@@ -200,10 +200,12 @@ export class UIController {
     snapshot: GameSnapshot,
     localPlayerId: string | null,
     isHost: boolean,
-    killFeed: KillFeedItem[]
+    killFeed: KillFeedItem[],
+    pingMs = 0
   ): void {
     const mapDef = MAPS[snapshot.mapId];
-    this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}`;
+    const pingText = pingMs > 0 ? ` · ${pingMs}ms` : '';
+    this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}${pingText}`;
 
     // Scoreboard
     const sorted = [...snapshot.players].sort((a, b) => b.score - a.score);

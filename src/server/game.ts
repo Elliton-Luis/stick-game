@@ -338,17 +338,30 @@ export class GameRoom {
 
   private startLoop(): void {
     if (this.simInterval) return;
-    const dtMs = 1000 / GAME_CONFIG.SIMULATION_HZ;
+    const fixedDtMs = 1000 / GAME_CONFIG.SIMULATION_HZ;
     const syncEvery = Math.max(1, Math.round(GAME_CONFIG.SIMULATION_HZ / GAME_CONFIG.SYNC_HZ));
+    let lastTime = performance.now();
+    let accumulator = 0;
 
     this.simInterval = setInterval(() => {
-      this.step(dtMs);
-      this.syncCounter++;
-      if (this.syncCounter >= syncEvery) {
-        this.syncCounter = 0;
-        this.broadcastSnapshot();
+      const now = performance.now();
+      const elapsed = Math.min(100, now - lastTime);
+      lastTime = now;
+      accumulator += elapsed;
+
+      let stepped = false;
+      while (accumulator >= fixedDtMs) {
+        this.step(fixedDtMs);
+        accumulator -= fixedDtMs;
+        stepped = true;
+        this.syncCounter++;
+        if (this.syncCounter >= syncEvery) {
+          this.syncCounter = 0;
+          this.broadcastSnapshot();
+        }
       }
-    }, dtMs);
+      if (!stepped) return;
+    }, 10);
   }
 
   public stopLoop(): void {

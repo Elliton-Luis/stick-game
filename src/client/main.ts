@@ -1,7 +1,9 @@
+import { GAME_CONFIG } from '../shared/config.js';
+import { WEAPONS } from '../shared/weapons.js';
 import { SoundEngine } from './audio.js';
 import { InputManager } from './input.js';
 import { NetworkClient } from './network.js';
-import { LocalPredictor } from './prediction.js';
+import { FIXED_DT_MS, LocalPredictor } from './prediction.js';
 import { GameRenderer } from './renderer.js';
 import { UIController } from './ui.js';
 import type { RoomState } from '../shared/types.js';
@@ -13,6 +15,7 @@ const network = new NetworkClient();
 const predictor = new LocalPredictor();
 
 let currentRoomState: RoomState | null = null;
+let prevAttackHeld = false;
 
 function computeAimAngle(): number {
   const predPos = predictor.getPredictedPosition();
@@ -27,14 +30,39 @@ function computeAimAngle(): number {
   return Math.atan2(worldMouse.y - (py - 6), worldMouse.x - px);
 }
 
+function tryTriggerLocalAttackFeedback(aimAngle: number): void {
+  const latest = network.getLatestSnapshot();
+  if (!latest || latest.phase !== 'playing') return;
+  const me = latest.players.find((p) => p.id === network.playerId);
+  if (!me || !me.alive) return;
+
+  const weaponDef = WEAPONS[me.weapon];
+  if (weaponDef.ammo !== -1 && me.ammo <= 0) return;
+
+  const now = performance.now();
+  if (now - predictor.lastLocalAttackAt < weaponDef.fireRateMs) return;
+
+  predictor.lastLocalAttackAt = now;
+  predictor.localAttackAnim = 1.0;
+
+  const predPos = predictor.getPredictedPosition() ?? { x: me.x, y: me.y };
+  const originX = predPos.x + Math.cos(aimAngle) * 18;
+  const originY = predPos.y - 6 + Math.sin(aimAngle) * 18;
+  renderer.triggerLocalAttack(originX, originY, aimAngle, me.weapon);
+}
+
 const input = new InputManager(
   canvas,
   () => sound.unlock(),
   () => {
-    // Immediate input dispatch on key/click edges (<1ms instead of waiting for next frame!)
+    // Immediate peek dispatch for discrete actions without breaking 1:1 fixed tick seq
     if (!currentRoomState || currentRoomState.phase === 'lobby') return;
     const aimAngle = computeAimAngle();
-    network.sendInput(input.consumeInput(aimAngle));
+    const peek = input.peekInput(aimAngle);
+    if (peek.attack && !peek.block) {
+      tryTriggerLocalAttackFeedback(aimAngle);
+    }
+    network.sendInput(peek);
   }
 );
 
@@ -87,7 +115,7 @@ network.onRoomState = (state) => {
 };
 
 network.onEvents = (events) => {
-  renderer.processEvents(events);
+  renderer.processEvents(events, network.playerId);
 };
 
 network.onSnapshot = (snapshot) => {
@@ -99,7 +127,7 @@ network.onSnapshot = (snapshot) => {
 window.addEventListener('resize', () => renderer.resize());
 
 let lastFrameTime = performance.now();
-let lastInputSendTime = 0;
+let simAccumMs = 0;
 
 function gameLoop(now: number): void {
   const dtMs = Math.min(50, Math.max(1, now - lastFrameTime));
@@ -110,22 +138,39 @@ function gameLoop(now: number): void {
   const latestSnapshot = network.getLatestSnapshot();
 
   if (interpSnapshot && latestSnapshot && currentRoomState && currentRoomState.phase !== 'lobby') {
-    const aimAngle = computeAimAngle();
+    simAccumMs += dtMs;
 
-    // Send continuous state (movement/aim) at 60 Hz
-    if (now - lastInputSendTime >= 16) {
-      lastInputSendTime = now;
+    // Step local prediction & send input 1:1 at exact 60 Hz
+    while (simAccumMs >= FIXED_DT_MS) {
+      simAccumMs -= FIXED_DT_MS;
+      const aimAngle = computeAimAngle();
       const packet = input.consumeInput(aimAngle);
       network.sendInput(packet);
+
       if (latestSnapshot.phase === 'playing') {
-        predictor.recordAndPredict(packet, latestSnapshot.platforms, latestSnapshot.mapId, dtMs);
+        const res = predictor.stepFixed(packet, latestSnapshot.platforms, latestSnapshot.mapId);
+        if (res.jumped) {
+          const pos = predictor.getPredictedPosition();
+          if (pos) renderer.triggerLocalJump(pos.x, pos.y + GAME_CONFIG.PLAYER_HEIGHT / 2);
+        }
+
+        // Instant local attack feedback for automatic weapons & clicks
+        const me = latestSnapshot.players.find((p) => p.id === network.playerId);
+        if (me && me.alive && !packet.block) {
+          const wDef = WEAPONS[me.weapon];
+          const wantsAttack = wDef.automatic ? packet.attack : packet.attack && !prevAttackHeld;
+          if (wantsAttack) {
+            tryTriggerLocalAttackFeedback(aimAngle);
+          }
+        }
+        prevAttackHeld = packet.attack;
       }
-    } else if (latestSnapshot.phase === 'playing') {
-      const livePeek = input.peekInput(aimAngle);
-      predictor.recordAndPredict(livePeek, latestSnapshot.platforms, latestSnapshot.mapId, dtMs);
     }
 
-    const liveInput = input.peekInput(aimAngle);
+    predictor.decayVisuals(dtMs);
+
+    const liveAim = computeAimAngle();
+    const liveInput = input.peekInput(liveAim);
     const renderSnapshot = network.playerId
       ? predictor.applyToSnapshot(interpSnapshot, network.playerId, liveInput)
       : interpSnapshot;
@@ -135,9 +180,11 @@ function gameLoop(now: number): void {
       renderSnapshot,
       network.playerId,
       currentRoomState.hostId === network.playerId,
-      renderer.killFeed
+      renderer.killFeed,
+      network.pingMs
     );
   } else {
+    simAccumMs = 0;
     renderer.render(null, null, dtSec);
   }
 

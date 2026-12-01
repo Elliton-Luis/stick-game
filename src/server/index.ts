@@ -131,6 +131,10 @@ io.on('connection', (socket) => {
     room?.setInput(socket.id, input);
   });
 
+  socket.on('ping_check', (sentAt, cb) => {
+    cb(sentAt);
+  });
+
   socket.on('disconnect', () => {
     const code = roomManager.leaveRoom(socket.id);
     if (code) {

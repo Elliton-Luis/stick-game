@@ -106,10 +106,39 @@ export class GameRenderer {
     };
   }
 
-  public processEvents(events: GameEvent[]): void {
+  public triggerLocalAttack(x: number, y: number, angle: number, weapon: WeaponId): void {
+    const def = WEAPONS[weapon];
+    if (def.category === 'melee') {
+      this.sound.playMelee(weapon);
+      this.slashes.push({
+        x,
+        y,
+        angle,
+        radius: weapon === 'katana' ? 56 : weapon === 'hammer' ? 54 : 32,
+        color: weapon === 'katana' ? '#00d2d3' : weapon === 'hammer' ? '#ffa502' : '#ffffff',
+        life: 0.16,
+        maxLife: 0.16,
+      });
+      if (weapon === 'hammer') this.addShake(6);
+    } else {
+      this.sound.playShoot(weapon);
+      this.spawnMuzzleFlash(x, y, angle, weapon);
+      if (weapon === 'shotgun' || weapon === 'sniper' || weapon === 'rocket') {
+        this.addShake(weapon === 'rocket' ? 8 : 5);
+      }
+    }
+  }
+
+  public triggerLocalJump(x: number, y: number): void {
+    this.sound.playJump();
+    this.spawnBurst(x, y, 5, '#dfe6e9', 2.6);
+  }
+
+  public processEvents(events: GameEvent[], localPlayerId: string | null = null): void {
     for (const ev of events) {
       switch (ev.type) {
         case 'shoot':
+          if (ev.playerId === localPlayerId) break;
           this.sound.playShoot(ev.weapon);
           this.spawnMuzzleFlash(ev.x, ev.y, ev.angle, ev.weapon);
           if (ev.weapon === 'shotgun' || ev.weapon === 'sniper' || ev.weapon === 'rocket') {
@@ -118,6 +147,7 @@ export class GameRenderer {
           break;
 
         case 'melee':
+          if (ev.playerId === localPlayerId) break;
           this.sound.playMelee(ev.weapon);
           this.slashes.push({
             x: ev.x,
@@ -197,6 +227,7 @@ export class GameRenderer {
           break;
 
         case 'jump':
+          if (ev.playerId === localPlayerId) break;
           this.sound.playJump();
           this.spawnBurst(ev.x, ev.y, 5, '#dfe6e9', 2.6);
           break;

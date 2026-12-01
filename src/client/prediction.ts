@@ -10,7 +10,6 @@ import type {
 
 interface PendingInput {
   input: PlayerInput;
-  dtMs: number;
 }
 
 interface PredState {
@@ -27,8 +26,8 @@ interface PredState {
   prevJumpHeld: boolean;
 }
 
-const FIXED_DT_MS = 1000 / GAME_CONFIG.SIMULATION_HZ;
-const GRAVITY_PER_TICK = GAME_CONFIG.GRAVITY * 0.001 * FIXED_DT_MS * FIXED_DT_MS; // ~0.4306
+export const FIXED_DT_MS = 1000 / GAME_CONFIG.SIMULATION_HZ;
+const GRAVITY_PER_TICK = GAME_CONFIG.GRAVITY * 0.001 * FIXED_DT_MS * FIXED_DT_MS;
 const AIR_FRICTION = 1 - 0.012;
 
 export class LocalPredictor {
@@ -38,7 +37,8 @@ export class LocalPredictor {
   private pending: PendingInput[] = [];
   private lastTickSeen = -1;
   private lastRoundSeen = -1;
-  private simAccumMs = 0;
+  public localAttackAnim = 0;
+  public lastLocalAttackAt = 0;
 
   public reset(): void {
     this.state = null;
@@ -46,7 +46,7 @@ export class LocalPredictor {
     this.renderOffsetY = 0;
     this.pending = [];
     this.lastTickSeen = -1;
-    this.simAccumMs = 0;
+    this.localAttackAnim = 0;
   }
 
   public reconcile(snapshot: GameSnapshot, localPlayerId: string): void {
@@ -89,10 +89,9 @@ export class LocalPredictor {
     const prevVisualY = this.state.y + this.renderOffsetY;
 
     const ackSeq = serverPlayer.ackSeq ?? 0;
-    // Drop inputs already processed by the server
     this.pending = this.pending.filter((item) => item.input.seq > ackSeq);
 
-    // Start from authoritative server state
+    // Start from authoritative server state and replay unacknowledged inputs 1:1
     const replayed: PredState = {
       x: serverPlayer.x,
       y: serverPlayer.y,
@@ -108,15 +107,19 @@ export class LocalPredictor {
     };
 
     const mapFriction = MAPS[snapshot.mapId].friction;
-    // Replay unacknowledged inputs
+    const now = performance.now();
     for (const item of this.pending) {
-      this.simulateStep(replayed, item.input, snapshot.platforms, mapFriction, performance.now());
+      this.simulateStep(replayed, item.input, snapshot.platforms, mapFriction, now);
     }
 
-    // Compute smooth visual offset so corrections never teleport harshly (unless huge desync)
     const errX = prevVisualX - replayed.x;
     const errY = prevVisualY - replayed.y;
     const dist = Math.hypot(errX, errY);
+
+    // Small error deadzone: don't tug the player backward over tiny sub-pixel differences
+    if (dist < 8) {
+      return;
+    }
 
     if (dist > 110) {
       this.renderOffsetX = 0;
@@ -129,37 +132,40 @@ export class LocalPredictor {
     this.state = replayed;
   }
 
-  public recordAndPredict(
+  /**
+   * Advances local prediction by exactly 1 fixed 60Hz tick matching 1 sent input packet.
+   */
+  public stepFixed(
     input: PlayerInput,
     platforms: PlatformSnapshot[],
-    mapId: MapId,
-    dtMs: number
-  ): void {
-    if (!this.state) return;
+    mapId: MapId
+  ): { jumped: boolean } {
+    if (!this.state) return { jumped: false };
 
     this.state.aimAngle = input.aimAngle;
     this.state.facing = Math.cos(input.aimAngle) >= 0 ? 1 : -1;
     this.state.crouching = input.crouch;
 
-    this.simAccumMs += Math.min(50, dtMs);
     const mapFriction = MAPS[mapId].friction;
-    const now = performance.now();
+    const jumped = this.simulateStep(this.state, input, platforms, mapFriction, performance.now());
 
-    while (this.simAccumMs >= FIXED_DT_MS) {
-      this.simAccumMs -= FIXED_DT_MS;
-      this.simulateStep(this.state, input, platforms, mapFriction, now);
-      this.pending.push({ input: { ...input }, dtMs: FIXED_DT_MS });
-      if (this.pending.length > 45) {
-        this.pending.shift();
-      }
+    this.pending.push({ input: { ...input } });
+    if (this.pending.length > 60) {
+      this.pending.shift();
     }
+    return { jumped };
+  }
 
-    // Smoothly decay reconciliation offset every frame
-    const decay = Math.pow(0.72, dtMs / 16.67);
+  public decayVisuals(dtMs: number): void {
+    const dtSec = dtMs / 1000;
+    if (this.localAttackAnim > 0) {
+      this.localAttackAnim = Math.max(0, this.localAttackAnim - dtSec * 4.5);
+    }
+    const decay = Math.pow(0.75, dtMs / 16.67);
     this.renderOffsetX *= decay;
     this.renderOffsetY *= decay;
-    if (Math.abs(this.renderOffsetX) < 0.2) this.renderOffsetX = 0;
-    if (Math.abs(this.renderOffsetY) < 0.2) this.renderOffsetY = 0;
+    if (Math.abs(this.renderOffsetX) < 0.25) this.renderOffsetX = 0;
+    if (Math.abs(this.renderOffsetY) < 0.25) this.renderOffsetY = 0;
   }
 
   public applyToSnapshot(
@@ -182,6 +188,7 @@ export class LocalPredictor {
         blocking: liveInput.block && p.blockStamina > 2,
         aimAngle: liveInput.aimAngle,
         facing: Math.cos(liveInput.aimAngle) >= 0 ? 1 : -1,
+        attackAnim: Math.max(p.attackAnim, this.localAttackAnim),
       };
     });
 
@@ -202,7 +209,7 @@ export class LocalPredictor {
     platforms: PlatformSnapshot[],
     mapFriction: number,
     now: number
-  ): void {
+  ): boolean {
     const standingPlat = this.findStandingPlatform(s.x, s.y, s.vy, platforms);
     s.grounded = standingPlat !== null;
     if (s.grounded) {
@@ -234,15 +241,16 @@ export class LocalPredictor {
       s.vy += 0.45;
     }
 
+    let jumped = false;
     const canCoyoteJump = now - s.lastGroundedAt <= GAME_CONFIG.COYOTE_TIME_MS;
     if (input.jump && !s.prevJumpHeld && canCoyoteJump) {
       s.vy = GAME_CONFIG.PLAYER_JUMP_VELOCITY;
       s.grounded = false;
       s.lastGroundedAt = 0;
+      jumped = true;
     }
     s.prevJumpHeld = input.jump;
 
-    // Integrate gravity & air friction (matching Matter.js 60 Hz)
     s.vy += GRAVITY_PER_TICK;
     s.vx *= AIR_FRICTION;
     s.vy *= AIR_FRICTION;
@@ -251,7 +259,6 @@ export class LocalPredictor {
     s.x += s.vx;
     s.y += s.vy;
 
-    // Resolve platform collisions (AABB)
     const hw = GAME_CONFIG.PLAYER_WIDTH / 2;
     const hh = GAME_CONFIG.PLAYER_HEIGHT / 2;
 
@@ -266,14 +273,12 @@ export class LocalPredictor {
       const overlapY = s.y + hh > pMinY && s.y - hh < pMaxY;
 
       if (overlapX && overlapY) {
-        // Landing on top
         if (s.vy >= 0 && prevBottom <= pMinY + 14) {
           s.y = pMinY - hh;
           s.vy = 0;
           s.grounded = true;
           s.lastGroundedAt = now;
         } else if (s.vy < 0 && s.y - hh < pMaxY && prevBottom > pMaxY) {
-          // Hitting head on underside
           s.y = pMaxY + hh;
           s.vy = 0;
         } else if (s.vx > 0) {
@@ -285,6 +290,8 @@ export class LocalPredictor {
         }
       }
     }
+
+    return jumped;
   }
 
   private findStandingPlatform(
