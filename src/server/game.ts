@@ -742,9 +742,14 @@ export class GameRoom {
       this.combat.throwWeapon(p, this.pendingEvents);
     }
 
-    // Attack (Left click) — Hammer supports HOLD to charge mega-knockback smash!
+    // Attack — Hammer supports HOLD to charge; empty finite-ammo weapons are thrown on press!
     const weaponDef = WEAPONS[p.weapon];
-    if (p.weapon === 'hammer') {
+    if (p.weapon !== 'fists' && weaponDef.ammo !== -1 && p.ammo <= 0) {
+      p.chargeLevel = 0;
+      if (input.attack && !p.prevAttackHeld && !p.blocking) {
+        this.combat.throwWeapon(p, this.pendingEvents);
+      }
+    } else if (p.weapon === 'hammer') {
       if (input.attack && !p.blocking && p.ammo > 0) {
         p.chargeLevel = Math.min(1, p.chargeLevel + dtSec * 0.85);
       } else if (!input.attack && p.prevAttackHeld && p.chargeLevel > 0) {

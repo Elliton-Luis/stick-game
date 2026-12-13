@@ -63,6 +63,10 @@ export class InputManager {
         'KeyL',
         'KeyO',
         'KeyP',
+        'Numpad0',
+        'Numpad1',
+        'Numpad2',
+        'Numpad3',
         'ArrowUp',
         'ArrowDown',
         'ArrowLeft',
@@ -80,9 +84,8 @@ export class InputManager {
         if (code === 'KeyQ') this.latchedThrow = true;
 
         if (code === 'ArrowUp') this.latchedP2Jump = true;
-        if (code === 'KeyK') this.latchedP2Attack = true;
-        if (code === 'KeyO') this.latchedP2Pickup = true;
-        if (code === 'KeyP') this.latchedP2Throw = true;
+        if (code === 'Numpad1') this.latchedP2Attack = true;
+        if (code === 'Numpad3' || code === 'Numpad0') this.latchedP2Pickup = true;
       } else {
         if (code === 'KeyW' || code === 'Space' || code === 'ArrowUp') this.latchedJump = true;
         if (code === 'KeyF') this.latchedAttack = true;
@@ -107,7 +110,7 @@ export class InputManager {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (!this.enabled) return;
+    if (!this.enabled || this.twoPlayerLocal) return;
     this.onFirstInteraction();
     if (e.button === 0) {
       this.mouseLeft = true;
@@ -135,6 +138,14 @@ export class InputManager {
     this.keys.clear();
     this.mouseLeft = false;
     this.mouseRight = false;
+    this.latchedJump = false;
+    this.latchedAttack = false;
+    this.latchedPickup = false;
+    this.latchedThrow = false;
+    this.latchedP2Jump = false;
+    this.latchedP2Attack = false;
+    this.latchedP2Pickup = false;
+    this.latchedP2Throw = false;
   };
 
   public computeKeyboardAim(player: 1 | 2, fallbackFacing: 1 | -1): number {
@@ -157,13 +168,14 @@ export class InputManager {
 
   public peekInput(aimAngle: number): PlayerInput {
     const useArrows = !this.twoPlayerLocal;
+    const useMouse = !this.twoPlayerLocal;
     return {
       left: this.keys.has('KeyA') || (useArrows && this.keys.has('ArrowLeft')),
       right: this.keys.has('KeyD') || (useArrows && this.keys.has('ArrowRight')),
       jump: this.keys.has('KeyW') || this.keys.has('Space') || (useArrows && this.keys.has('ArrowUp')) || this.latchedJump,
       crouch: this.keys.has('KeyS') || (useArrows && this.keys.has('ArrowDown')),
-      attack: this.mouseLeft || this.keys.has('KeyF') || this.latchedAttack,
-      block: this.mouseRight || this.keys.has('KeyG'),
+      attack: (useMouse && this.mouseLeft) || this.keys.has('KeyF') || this.latchedAttack,
+      block: (useMouse && this.mouseRight) || this.keys.has('KeyG'),
       pickup: this.keys.has('KeyE') || this.latchedPickup,
       throwWeapon: this.keys.has('KeyQ') || this.latchedThrow,
       aimAngle,
@@ -187,10 +199,10 @@ export class InputManager {
       right: this.keys.has('ArrowRight'),
       jump: this.keys.has('ArrowUp') || this.latchedP2Jump,
       crouch: this.keys.has('ArrowDown'),
-      attack: this.keys.has('KeyK') || this.latchedP2Attack,
-      block: this.keys.has('KeyL'),
-      pickup: this.keys.has('KeyO') || this.latchedP2Pickup,
-      throwWeapon: this.keys.has('KeyP') || this.latchedP2Throw,
+      attack: this.keys.has('Numpad1') || this.latchedP2Attack,
+      block: this.keys.has('Numpad2'),
+      pickup: this.keys.has('Numpad3') || this.keys.has('Numpad0') || this.latchedP2Pickup,
+      throwWeapon: this.latchedP2Throw,
       aimAngle,
       seq: this.p2Seq,
     };

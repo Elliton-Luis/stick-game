@@ -267,7 +267,13 @@ export class UIController {
       const wDef = WEAPONS[me.weapon];
       this.hudWeapon.textContent = localPlayer2Id ? `J1: ${wDef.name}` : wDef.name;
       this.hudAmmo.textContent =
-        wDef.ammo === -1 ? '∞' : me.ammo > 0 ? `${me.ammo} / ${me.maxAmmo}` : 'VAZIA (Q arremessa)';
+        wDef.ammo === -1
+          ? '∞'
+          : me.ammo > 0
+            ? `${me.ammo} / ${me.maxAmmo}`
+            : localPlayer2Id
+              ? 'VAZIA (F lança)'
+              : 'VAZIA (Clique/Q lança)';
       this.hudStaminaBar.style.width = `${Math.max(0, Math.min(100, me.blockStamina))}%`;
     }
 
@@ -278,7 +284,7 @@ export class UIController {
       const wDef2 = WEAPONS[p2.weapon];
       this.hudP2Weapon.textContent = `J2: ${wDef2.name}`;
       this.hudP2Ammo.textContent =
-        wDef2.ammo === -1 ? '∞' : p2.ammo > 0 ? `${p2.ammo} / ${p2.maxAmmo}` : 'VAZIA (P arremessa)';
+        wDef2.ammo === -1 ? '∞' : p2.ammo > 0 ? `${p2.ammo} / ${p2.maxAmmo}` : 'VAZIA (Num 1 lança)';
       this.hudP2StaminaBar.style.width = `${Math.max(0, Math.min(100, p2.blockStamina))}%`;
     } else {
       this.hudP2Panel.classList.add('hidden');
