@@ -28,12 +28,24 @@ function computeAimAngle(): number {
   const latest = network.getLatestSnapshot();
   const localPlayer = latest?.players.find((p) => p.id === network.playerId);
 
+  if (network.isLocal && network.localPlayer2Id) {
+    return input.computeKeyboardAim(1, localPlayer?.facing ?? 1);
+  }
+
   const px = predPos?.x ?? localPlayer?.x;
   const py = predPos?.y ?? localPlayer?.y;
   if (px === undefined || py === undefined) return 0;
 
   const worldMouse = renderer.screenToWorld(input.mouseScreenX, input.mouseScreenY);
   return Math.atan2(worldMouse.y - (py - 6), worldMouse.x - px);
+}
+
+function computePlayer2AimAngle(): number {
+  const latest = network.getLatestSnapshot();
+  const p2 = network.localPlayer2Id
+    ? latest?.players.find((p) => p.id === network.localPlayer2Id)
+    : undefined;
+  return input.computeKeyboardAim(2, p2?.facing ?? -1);
 }
 
 function tryTriggerLocalAttackFeedback(aimAngle: number): void {
@@ -72,6 +84,10 @@ const input = new InputManager(
       tryTriggerLocalAttackFeedback(aimAngle);
     }
     network.sendInput(peek);
+
+    if (network.isLocal && network.localPlayer2Id) {
+      network.sendPlayer2Input(input.peekPlayer2Input(computePlayer2AimAngle()));
+    }
   }
 );
 
@@ -80,6 +96,10 @@ const ui = new UIController({
     sound.unlock();
     const res = await network.createRoom(name);
     if (!res.ok) ui.showMenuError(res.error ?? 'Erro ao criar sala.');
+  },
+  onCreateLocalRoom: (name) => {
+    sound.unlock();
+    network.createLocalRoom(name);
   },
   onJoinRoom: async (code, name) => {
     sound.unlock();
@@ -91,8 +111,17 @@ const ui = new UIController({
     predictor.reset();
     currentRoomState = null;
     input.enabled = false;
+    input.twoPlayerLocal = false;
   },
   onToggleReady: () => network.toggleReady(),
+  onToggleLocalPlayer2: () => {
+    if (network.localPlayer2Id) {
+      network.removeLocalPlayer2();
+    } else {
+      const res = network.addLocalPlayer2();
+      if (!res.ok && res.error) ui.showLobbyError(res.error);
+    }
+  },
   onStartGame: async () => {
     const res = await network.startGame();
     if (!res.ok && res.error) ui.showLobbyError(res.error);
@@ -117,10 +146,11 @@ network.onConnectionChange = (connected) => {
 network.onRoomState = (state) => {
   currentRoomState = state;
   input.enabled = state.phase !== 'lobby';
+  input.twoPlayerLocal = Boolean(network.isLocal && network.localPlayer2Id);
   if (state.phase === 'lobby') {
     predictor.reset();
   }
-  ui.updateRoomState(state, network.playerId);
+  ui.updateRoomState(state, network.playerId, network.localPlayer2Id);
 };
 
 network.onEvents = (events) => {
@@ -157,6 +187,10 @@ function gameLoop(now: number): void {
       const aimAngle = computeAimAngle();
       const packet = input.consumeInput(aimAngle);
       network.sendInput(packet);
+
+      if (network.isLocal && network.localPlayer2Id) {
+        network.sendPlayer2Input(input.consumePlayer2Input(computePlayer2AimAngle()));
+      }
 
       if (latestSnapshot.phase === 'playing' && !network.isHost) {
         if (usePred) {
@@ -195,7 +229,9 @@ function gameLoop(now: number): void {
       currentRoomState.hostId === network.playerId,
       renderer.killFeed,
       network.pingMs,
-      network.isHost
+      network.isHost,
+      network.isLocal,
+      network.localPlayer2Id
     );
   } else {
     simAccumMs = 0;
