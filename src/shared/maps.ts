@@ -6,9 +6,14 @@ export interface PlatformDef {
   y: number; // center y
   width: number;
   height: number;
-  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce';
+  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce' | 'conveyor';
   angle?: number;
   hp?: number; // for destructible bridge segments
+  conveyorSpeed?: number; // px/tick horizontal push for conveyor belts
+  moveAxis?: 'x' | 'y';
+  moveRange?: number; // oscillation amplitude in px
+  moveSpeed?: number; // oscillation speed (rad/sec)
+  movePhase?: number; // initial phase offset in radians
 }
 
 export interface SpawnPoint {
@@ -33,6 +38,9 @@ export interface MapDefinition {
   lavaStartY?: number;
   lavaRiseSpeed?: number; // px per second
   lavaMinY?: number;
+  hasWind?: boolean;
+  windMaxForce?: number;
+  windCycleSec?: number;
   platforms: PlatformDef[];
   spawns: SpawnPoint[];
   weaponDropZones: { x: number; y: number }[];
@@ -350,6 +358,132 @@ export const MAPS: Record<MapId, MapDefinition> = {
       { x: 1020, y: 440 },
     ],
   },
+
+  elevator: {
+    id: 'elevator',
+    name: 'Fábrica de Elevadores',
+    description: 'Plataformas móveis sobem, descem e deslizam pela arena.',
+    theme: {
+      bgTop: '#151824',
+      bgBottom: '#23293d',
+      platformFill: '#4a5568',
+      platformStroke: '#f6ad55',
+      accent: '#f6ad55',
+    },
+    friction: 1.0,
+    platforms: [
+      { id: 'el_base_l', x: 180, y: 580, width: 200, height: 26, type: 'solid' },
+      { id: 'el_base_r', x: 1100, y: 580, width: 200, height: 26, type: 'solid' },
+      // Vertical elevators
+      { id: 'el_v_l', x: 370, y: 430, width: 150, height: 22, type: 'solid', moveAxis: 'y', moveRange: 135, moveSpeed: 1.7, movePhase: 0 },
+      { id: 'el_v_r', x: 910, y: 430, width: 150, height: 22, type: 'solid', moveAxis: 'y', moveRange: 135, moveSpeed: 1.7, movePhase: Math.PI },
+      // Horizontal shuttle in center
+      { id: 'el_h_c', x: 640, y: 370, width: 180, height: 22, type: 'solid', moveAxis: 'x', moveRange: 135, moveSpeed: 1.5, movePhase: 0 },
+      // High horizontal shuttle
+      { id: 'el_h_top', x: 640, y: 210, width: 190, height: 22, type: 'solid', moveAxis: 'x', moveRange: 180, moveSpeed: 1.9, movePhase: Math.PI },
+    ],
+    spawns: [
+      { x: 180, y: 520 },
+      { x: 1100, y: 520 },
+      { x: 370, y: 370 },
+      { x: 910, y: 370 },
+      { x: 640, y: 310 },
+      { x: 640, y: 150 },
+      { x: 220, y: 520 },
+      { x: 1060, y: 520 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 120 },
+      { x: 370, y: 210 },
+      { x: 910, y: 210 },
+      { x: 180, y: 440 },
+      { x: 1100, y: 440 },
+    ],
+  },
+
+  wind: {
+    id: 'wind',
+    name: 'Desfiladeiro dos Ventos',
+    description: 'Rajadas de vento alternam de direção e empurram lutadores e tiros!',
+    theme: {
+      bgTop: '#0f2027',
+      bgBottom: '#203a43',
+      platformFill: '#2c5364',
+      platformStroke: '#7bed9f',
+      accent: '#7bed9f',
+    },
+    friction: 0.9,
+    hasWind: true,
+    windMaxForce: 0.24,
+    windCycleSec: 8,
+    platforms: [
+      { id: 'w_center', x: 640, y: 560, width: 340, height: 26, type: 'solid' },
+      { id: 'w_l1', x: 240, y: 490, width: 190, height: 22, type: 'solid' },
+      { id: 'w_r1', x: 1040, y: 490, width: 190, height: 22, type: 'solid' },
+      { id: 'w_l2', x: 390, y: 340, width: 180, height: 22, type: 'solid' },
+      { id: 'w_r2', x: 890, y: 340, width: 180, height: 22, type: 'solid' },
+      { id: 'w_top', x: 640, y: 220, width: 200, height: 22, type: 'solid' },
+    ],
+    spawns: [
+      { x: 540, y: 500 },
+      { x: 740, y: 500 },
+      { x: 240, y: 430 },
+      { x: 1040, y: 430 },
+      { x: 390, y: 280 },
+      { x: 890, y: 280 },
+      { x: 600, y: 160 },
+      { x: 680, y: 160 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 110 },
+      { x: 390, y: 210 },
+      { x: 890, y: 210 },
+      { x: 240, y: 360 },
+      { x: 1040, y: 360 },
+    ],
+  },
+
+  conveyor: {
+    id: 'conveyor',
+    name: 'Esteira Industrial',
+    description: 'Esteiras rolantes arrastam jogadores e armas em alta velocidade!',
+    theme: {
+      bgTop: '#1a1423',
+      bgBottom: '#2d223b',
+      platformFill: '#3b3355',
+      platformStroke: '#ff9f43',
+      accent: '#ff9f43',
+    },
+    friction: 1.0,
+    platforms: [
+      // Lower outward-pushing conveyors (dangerous edges!)
+      { id: 'cv_low_l', x: 320, y: 580, width: 320, height: 26, type: 'conveyor', conveyorSpeed: -2.4 },
+      { id: 'cv_low_r', x: 960, y: 580, width: 320, height: 26, type: 'conveyor', conveyorSpeed: 2.4 },
+      // Mid inward-pushing conveyors
+      { id: 'cv_mid_l', x: 300, y: 410, width: 240, height: 22, type: 'conveyor', conveyorSpeed: 2.8 },
+      { id: 'cv_mid_r', x: 980, y: 410, width: 240, height: 22, type: 'conveyor', conveyorSpeed: -2.8 },
+      // Center solid hub + upper bounce pad
+      { id: 'cv_hub', x: 640, y: 460, width: 170, height: 24, type: 'solid' },
+      { id: 'cv_top', x: 640, y: 265, width: 280, height: 22, type: 'conveyor', conveyorSpeed: 3.0 },
+    ],
+    spawns: [
+      { x: 320, y: 520 },
+      { x: 960, y: 520 },
+      { x: 300, y: 350 },
+      { x: 980, y: 350 },
+      { x: 640, y: 400 },
+      { x: 640, y: 205 },
+      { x: 400, y: 520 },
+      { x: 880, y: 520 },
+    ],
+    weaponDropZones: [
+      { x: 640, y: 140 },
+      { x: 300, y: 270 },
+      { x: 980, y: 270 },
+      { x: 320, y: 460 },
+      { x: 960, y: 460 },
+    ],
+  },
 };
 
 export const MAP_LIST: MapId[] = [
@@ -360,6 +494,9 @@ export const MAP_LIST: MapId[] = [
   'space',
   'towers',
   'trampoline',
+  'elevator',
+  'wind',
+  'conveyor',
 ];
 
 export function getNextMap(current: MapId): MapId {

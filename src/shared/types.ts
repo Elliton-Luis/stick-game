@@ -13,9 +13,22 @@ export type WeaponId =
   | 'frying_pan'
   | 'flamethrower'
   | 'snake_launcher'
+  | 'snake_minigun'
+  | 'grenade_launcher'
+  | 'saw_launcher'
   | 'freeze_ray';
 
-export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice' | 'space' | 'towers' | 'trampoline';
+export type MapId =
+  | 'classic'
+  | 'volcano'
+  | 'bridge'
+  | 'ice'
+  | 'space'
+  | 'towers'
+  | 'trampoline'
+  | 'elevator'
+  | 'wind'
+  | 'conveyor';
 
 export type RoomPhase = 'lobby' | 'countdown' | 'playing' | 'round_end' | 'match_end';
 
@@ -97,6 +110,8 @@ export interface ProjectileSnapshot {
   isFlame?: boolean;
   isSnake?: boolean;
   isFreeze?: boolean;
+  isGrenade?: boolean;
+  isSaw?: boolean;
   isThrownWeapon?: boolean;
   rotation?: number;
 }
@@ -119,11 +134,16 @@ export interface PlatformSnapshot {
   width: number;
   height: number;
   angle: number;
-  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce';
+  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce' | 'conveyor';
   hp?: number;
   maxHp?: number;
   collapsed?: boolean;
   frozen?: boolean;
+  conveyorSpeed?: number;
+  moveAxis?: 'x' | 'y';
+  moveRange?: number;
+  originX?: number;
+  originY?: number;
 }
 
 export interface RagdollLimbSnapshot {
@@ -159,6 +179,7 @@ export interface GameSnapshot {
   roundNumber: number;
   countdownMs: number;
   lavaY: number | null; // active for volcano map
+  windX?: number; // active for wind map
   roundWinnerId: string | null;
   roundWinnerName: string | null;
   matchWinnerId: string | null;

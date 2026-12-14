@@ -7,15 +7,29 @@ import { GAME_CONFIG } from '../src/shared/config.js';
 import type { GameSnapshot, RoomState } from '../src/shared/types.js';
 
 describe('Stick Chaos — Shared Configuration', () => {
-  it('defines all 15 weapons including chaotic ones', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(15);
-    expect(SPAWNABLE_WEAPONS).toHaveLength(14); // all except fists
+  it('defines all 18 weapons including chaotic ones', () => {
+    expect(Object.keys(WEAPONS)).toHaveLength(18);
+    expect(SPAWNABLE_WEAPONS).toHaveLength(17); // all except fists
+    expect(WEAPONS.snake_minigun.automatic).toBe(true);
+    expect(WEAPONS.grenade_launcher.explosionRadius).toBeGreaterThan(0);
+    expect(WEAPONS.saw_launcher.bounces).toBeGreaterThan(0);
     const picked = pickRandomWeapon();
     expect(SPAWNABLE_WEAPONS).toContain(picked);
   });
 
-  it('defines all 7 maps with valid spawns and platforms', () => {
-    expect(MAP_LIST).toEqual(['classic', 'volcano', 'bridge', 'ice', 'space', 'towers', 'trampoline']);
+  it('defines all 10 maps with valid spawns and platforms', () => {
+    expect(MAP_LIST).toEqual([
+      'classic',
+      'volcano',
+      'bridge',
+      'ice',
+      'space',
+      'towers',
+      'trampoline',
+      'elevator',
+      'wind',
+      'conveyor',
+    ]);
     for (const id of MAP_LIST) {
       const map = MAPS[id];
       expect(map.platforms.length).toBeGreaterThan(0);
@@ -23,7 +37,7 @@ describe('Stick Chaos — Shared Configuration', () => {
       expect(map.weaponDropZones.length).toBeGreaterThan(0);
     }
     expect(getNextMap('classic')).toBe('volcano');
-    expect(getNextMap('trampoline')).toBe('classic');
+    expect(getNextMap('conveyor')).toBe('classic');
   });
 });
 

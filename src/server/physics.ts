@@ -18,6 +18,10 @@ export interface PlatformEntity {
   collapsed: boolean;
   collapseTimer: number;
   frozenTimer: number; // >0 turns any platform into slippery ice!
+  originX: number;
+  originY: number;
+  deltaX: number;
+  deltaY: number;
 }
 
 export interface RagdollEntity {
@@ -38,6 +42,7 @@ export class PhysicsWorld {
   public playerBodies: Map<string, Matter.Body> = new Map();
   public pickupBodies: Map<string, Matter.Body> = new Map();
   public ragdolls: RagdollEntity[] = [];
+  private elapsedMs = 0;
 
   constructor() {
     this.engine = Matter.Engine.create({
@@ -52,6 +57,7 @@ export class PhysicsWorld {
     this.playerBodies.clear();
     this.pickupBodies.clear();
     this.ragdolls = [];
+    this.elapsedMs = 0;
   }
 
   public loadMap(map: MapDefinition): void {
@@ -82,6 +88,10 @@ export class PhysicsWorld {
         collapsed: false,
         collapseTimer: 0,
         frozenTimer: 0,
+        originX: def.x,
+        originY: def.y,
+        deltaX: 0,
+        deltaY: 0,
       });
     }
   }
@@ -319,6 +329,38 @@ export class PhysicsWorld {
   }
 
   public step(dtMs: number): void {
+    this.elapsedMs += dtMs;
+    const tSec = this.elapsedMs / 1000;
+
+    // Move oscillating platforms and carry any standing players/pickups along
+    for (const plat of this.platforms.values()) {
+      if (plat.collapsed || !plat.def.moveAxis || !plat.def.moveRange || !plat.def.moveSpeed) {
+        plat.deltaX = 0;
+        plat.deltaY = 0;
+        continue;
+      }
+      const phase = tSec * plat.def.moveSpeed + (plat.def.movePhase ?? 0);
+      const offset = Math.sin(phase) * plat.def.moveRange;
+      const targetX = plat.def.moveAxis === 'x' ? plat.originX + offset : plat.originX;
+      const targetY = plat.def.moveAxis === 'y' ? plat.originY + offset : plat.originY;
+      plat.deltaX = targetX - plat.body.position.x;
+      plat.deltaY = targetY - plat.body.position.y;
+
+      if (plat.deltaX !== 0 || plat.deltaY !== 0) {
+        for (const pBody of this.playerBodies.values()) {
+          if (this.getStandingPlatform(pBody) === plat) {
+            Matter.Body.translate(pBody, { x: plat.deltaX, y: plat.deltaY });
+          }
+        }
+        for (const pkBody of this.pickupBodies.values()) {
+          if (this.getStandingPlatform(pkBody) === plat) {
+            Matter.Body.translate(pkBody, { x: plat.deltaX, y: plat.deltaY });
+          }
+        }
+        Matter.Body.setPosition(plat.body, { x: targetX, y: targetY });
+      }
+    }
+
     Matter.Engine.update(this.engine, dtMs);
 
     // Clean up fallen bridge segments & decay frozen platform timers
@@ -361,6 +403,11 @@ export class PhysicsWorld {
         maxHp: plat.def.type === 'bridge' ? plat.maxHp : undefined,
         collapsed: plat.collapsed,
         frozen: plat.frozenTimer > 0,
+        conveyorSpeed: plat.def.conveyorSpeed,
+        moveAxis: plat.def.moveAxis,
+        moveRange: plat.def.moveRange,
+        originX: plat.originX,
+        originY: plat.originY,
       });
     }
     return out;

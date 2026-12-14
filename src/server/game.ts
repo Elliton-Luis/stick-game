@@ -61,6 +61,8 @@ export class GameRoom {
   private phaseTimerMs = 0;
   private weaponDropTimerMs = 0;
   private lavaY: number | null = null;
+  private windX = 0;
+  private windElapsedMs = 0;
   private roundWinnerId: string | null = null;
   private roundWinnerName: string | null = null;
   private matchWinnerId: string | null = null;
@@ -305,6 +307,8 @@ export class GameRoom {
     this.pendingEvents = [];
 
     this.lavaY = mapDef.hasLava ? (mapDef.lavaStartY ?? 700) : null;
+    this.windX = 0;
+    this.windElapsedMs = 0;
     this.roundWinnerId = null;
     this.roundWinnerName = null;
     this.weaponDropTimerMs = 1500; // First weapon drops quickly!
@@ -450,13 +454,32 @@ export class GameRoom {
     this.physics.step(dtMs);
 
     // 4. Update projectiles & combat
-    this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now);
+    this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now, this.windX);
 
-    // 5. Update map hazards (Volcano rising lava)
+    // 5. Update map hazards (Volcano rising lava, Wind gusts, Conveyor pickups)
     if (mapDef.hasLava && this.lavaY !== null) {
       const riseSpeed = mapDef.lavaRiseSpeed ?? 16;
       const minY = mapDef.lavaMinY ?? 260;
       this.lavaY = Math.max(minY, this.lavaY - (riseSpeed * dtMs) / 1000);
+    }
+
+    if (mapDef.hasWind) {
+      this.windElapsedMs += dtMs;
+      const cycle = mapDef.windCycleSec ?? 8;
+      const maxForce = mapDef.windMaxForce ?? 0.24;
+      this.windX = Math.sin((this.windElapsedMs / 1000) * ((2 * Math.PI) / cycle)) * maxForce;
+    } else {
+      this.windX = 0;
+    }
+
+    for (const pk of this.pickups.values()) {
+      const standPlat = this.physics.getStandingPlatform(pk.body);
+      if (standPlat && standPlat.def.type === 'conveyor' && standPlat.def.conveyorSpeed) {
+        Matter.Body.setVelocity(pk.body, {
+          x: standPlat.def.conveyorSpeed * 0.65,
+          y: pk.body.velocity.y,
+        });
+      }
     }
 
     // 6. Weapon drop spawner
@@ -652,6 +675,14 @@ export class GameRoom {
       const drag = p.grounded ? (isOnIce ? 0.985 : 0.72) : 0.975;
       nextVx = currentVx * drag;
       if (Math.abs(nextVx) < 0.08) nextVx = 0;
+    }
+
+    const stepScale = dtMs / (1000 / 60);
+    if (standingPlat && standingPlat.def.type === 'conveyor' && standingPlat.def.conveyorSpeed) {
+      nextVx += standingPlat.def.conveyorSpeed * 0.28 * stepScale;
+    }
+    if (this.windX !== 0) {
+      nextVx += this.windX * (p.grounded ? 0.65 : 1.0) * stepScale;
     }
 
     let nextVy = body.velocity.y;
@@ -1037,6 +1068,7 @@ export class GameRoom {
       roundNumber: this.roundNumber,
       countdownMs: this.phase === 'countdown' ? Math.max(0, Math.round(this.phaseTimerMs)) : 0,
       lavaY: this.lavaY !== null ? Math.round(this.lavaY * 10) / 10 : null,
+      windX: this.windX !== 0 ? Math.round(this.windX * 1000) / 1000 : undefined,
       roundWinnerId: this.roundWinnerId,
       roundWinnerName: this.roundWinnerName,
       matchWinnerId: this.matchWinnerId,

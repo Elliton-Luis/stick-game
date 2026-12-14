@@ -323,8 +323,24 @@ export class GameRenderer {
 
     this.drawBackgroundDetails(ctx, snapshot.mapId);
 
-    // 2. Platforms
+    // 2. Platforms (and motion rails for moving elevators)
     for (const plat of snapshot.platforms) {
+      if (plat.moveAxis && plat.moveRange && plat.originX !== undefined && plat.originY !== undefined) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(246, 173, 85, 0.25)';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        if (plat.moveAxis === 'x') {
+          ctx.moveTo(plat.originX - plat.moveRange, plat.originY);
+          ctx.lineTo(plat.originX + plat.moveRange, plat.originY);
+        } else {
+          ctx.moveTo(plat.originX, plat.originY - plat.moveRange);
+          ctx.lineTo(plat.originX, plat.originY + plat.moveRange);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       this.drawPlatform(ctx, plat, mapDef.theme.platformFill, mapDef.theme.platformStroke);
     }
 
@@ -353,9 +369,12 @@ export class GameRenderer {
     this.drawSlashes(ctx);
     this.drawParticles(ctx);
 
-    // 8. Rising lava (Volcano map)
+    // 8. Rising lava (Volcano map) & Wind streaks (Wind map)
     if (snapshot.lavaY !== null) {
       this.drawLava(ctx, snapshot.lavaY);
+    }
+    if (snapshot.windX) {
+      this.drawWind(ctx, snapshot.windX);
     }
 
     // 9. Floating damage numbers
@@ -517,6 +536,9 @@ export class GameRenderer {
       grad.addColorStop(1, '#5f27cd');
       ctx.fillStyle = grad;
       ctx.strokeStyle = '#feca57';
+    } else if (plat.type === 'conveyor') {
+      ctx.fillStyle = '#2d223b';
+      ctx.strokeStyle = '#ff9f43';
     } else if (plat.type === 'bridge') {
       ctx.fillStyle = plat.collapsed ? '#4a3026' : '#7b4f34';
       ctx.strokeStyle = '#d4a373';
@@ -544,6 +566,21 @@ export class GameRenderer {
         ctx.moveTo(cx - 7, 4);
         ctx.lineTo(cx, -3);
         ctx.lineTo(cx + 7, 4);
+        ctx.stroke();
+      }
+    }
+
+    // Conveyor scrolling arrows
+    if (plat.type === 'conveyor') {
+      const dir = (plat.conveyorSpeed ?? 1) >= 0 ? 1 : -1;
+      const scroll = ((this.animTime * 65 * dir) % 28 + 28) % 28;
+      ctx.strokeStyle = '#ff9f43';
+      ctx.lineWidth = 2.2;
+      for (let cx = -hw + 14 + scroll; cx <= hw - 14; cx += 28) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 5 * dir, -5);
+        ctx.lineTo(cx + 4 * dir, 0);
+        ctx.lineTo(cx - 5 * dir, 5);
         ctx.stroke();
       }
     }
@@ -1068,6 +1105,47 @@ export class GameRenderer {
         ctx.fillStyle = '#ff4757';
         ctx.fillRect(26, -1, 5, 2); // tongue tip
         break;
+      case 'snake_minigun':
+        // Heavy multi-barrel green snake gatling gun!
+        ctx.fillStyle = '#16a085';
+        ctx.beginPath();
+        ctx.roundRect(-10, -7.5, 22, 15, 4);
+        ctx.fill();
+        ctx.fillStyle = '#a3cb38';
+        ctx.fillRect(12, -6, 22, 3);
+        ctx.fillRect(12, -1.5, 24, 3);
+        ctx.fillRect(12, 3, 22, 3);
+        ctx.fillStyle = '#ffd32a';
+        ctx.beginPath();
+        ctx.arc(6, -3, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff4757';
+        ctx.fillRect(34, -1, 5, 2);
+        break;
+      case 'grenade_launcher':
+        // Drum-fed grenade launcher!
+        ctx.fillStyle = '#576574';
+        ctx.fillRect(-8, -5, 32, 9);
+        ctx.fillStyle = '#2f3640';
+        ctx.beginPath();
+        ctx.arc(4, 2, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff6b6b';
+        ctx.fillRect(22, -6, 6, 11);
+        break;
+      case 'saw_launcher':
+        // Industrial launcher with spinning sawblade loaded at the front!
+        ctx.fillStyle = '#7f8c8d';
+        ctx.fillRect(-8, -4.5, 26, 9);
+        ctx.fillStyle = '#e74c3c';
+        ctx.beginPath();
+        ctx.arc(20, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ecf0f1';
+        ctx.beginPath();
+        ctx.arc(20, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+        break;
       case 'freeze_ray':
         // Sleek white/cyan cryo gun with glowing ice core!
         ctx.fillStyle = '#dfe6e9';
@@ -1187,6 +1265,39 @@ export class GameRenderer {
       ctx.moveTo(11, 0);
       ctx.lineTo(16, 2);
       ctx.stroke();
+    } else if (proj.isGrenade) {
+      ctx.rotate(proj.rotation ?? 0);
+      ctx.fillStyle = '#2f3640';
+      ctx.beginPath();
+      ctx.arc(0, 0, proj.radius, 0, Math.PI * 2);
+      ctx.fill();
+      // Blinking red fuse light
+      if (Math.floor(this.animTime * 14) % 2 === 0) {
+        ctx.fillStyle = '#ff4757';
+        ctx.beginPath();
+        ctx.arc(0, -3, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (proj.isSaw) {
+      ctx.rotate(proj.rotation ?? 0);
+      ctx.fillStyle = '#dfe6e9';
+      ctx.strokeStyle = '#636e72';
+      ctx.lineWidth = 2;
+      const teeth = 8;
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const a = (i * Math.PI) / teeth;
+        const r = i % 2 === 0 ? proj.radius + 2 : proj.radius - 3;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e74c3c';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
     } else if (proj.isFreeze) {
       const angle = Math.atan2(proj.vy, proj.vx);
       ctx.rotate(angle);
@@ -1357,6 +1468,28 @@ export class GameRenderer {
       ctx.globalAlpha = Math.min(1, ft.life / ft.maxLife);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.restore();
+  }
+
+  private drawWind(ctx: CanvasRenderingContext2D, windX: number): void {
+    const strength = Math.min(1, Math.abs(windX) / 0.24);
+    if (strength < 0.08) return;
+    const dir = windX >= 0 ? 1 : -1;
+    ctx.save();
+    ctx.strokeStyle = `rgba(123, 237, 159, ${0.14 + strength * 0.22})`;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+
+    const speed = 480 * strength;
+    for (let i = 0; i < 14; i++) {
+      const y = 60 + ((i * 53) % (GAME_CONFIG.WORLD_HEIGHT - 120));
+      const rawX = ((this.animTime * speed * dir + i * 197) % GAME_CONFIG.WORLD_WIDTH + GAME_CONFIG.WORLD_WIDTH) % GAME_CONFIG.WORLD_WIDTH;
+      const len = 35 + strength * 55;
+      ctx.beginPath();
+      ctx.moveTo(rawX, y);
+      ctx.lineTo(rawX + len * dir, y);
+      ctx.stroke();
     }
     ctx.restore();
   }

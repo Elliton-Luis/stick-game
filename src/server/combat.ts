@@ -59,6 +59,8 @@ export interface ServerProjectile {
   isFlame: boolean;
   isSnake: boolean;
   isFreeze: boolean;
+  isGrenade: boolean;
+  isSaw: boolean;
   bouncesLeft: number;
   suctionRadius: number;
   isThrownWeapon: boolean;
@@ -236,8 +238,10 @@ export class CombatSystem {
       const isBlackhole = weaponDef.id === 'blackhole';
       const isBanana = weaponDef.id === 'banana_gun';
       const isFlame = weaponDef.id === 'flamethrower';
-      const isSnake = weaponDef.id === 'snake_launcher';
+      const isSnake = weaponDef.id === 'snake_launcher' || weaponDef.id === 'snake_minigun';
       const isFreeze = weaponDef.id === 'freeze_ray';
+      const isGrenade = weaponDef.id === 'grenade_launcher';
+      const isSaw = weaponDef.id === 'saw_launcher';
       const lifeMs = isRocket
         ? 3500
         : isBlackhole
@@ -248,9 +252,13 @@ export class CombatSystem {
               ? 440
               : isSnake
                 ? 4800
-                : isFreeze
-                  ? 1600
-                  : 1800;
+                : isGrenade
+                  ? 2200
+                  : isSaw
+                    ? 3600
+                    : isFreeze
+                      ? 1600
+                      : 1800;
 
       this.projectiles.push({
         id: `p_${++projectileCounter}`,
@@ -271,20 +279,26 @@ export class CombatSystem {
         isFlame,
         isSnake,
         isFreeze,
+        isGrenade,
+        isSaw,
         bouncesLeft: weaponDef.bounces ?? 0,
         suctionRadius: weaponDef.suctionRadius ?? 0,
         isThrownWeapon: false,
         rotation: angle,
-        spin: isBanana ? 0.38 : isBlackhole ? 0.14 : 0,
+        spin: isSaw ? 0.55 : isBanana ? 0.38 : isGrenade ? 0.25 : isBlackhole ? 0.14 : 0,
         gravityScale: isBlackhole || isFreeze
           ? 0
           : isFlame
             ? -0.06
-            : isBanana || isSnake
-              ? 0.36
-              : isRocket
-                ? 0.02
-                : 0.015,
+            : isGrenade
+              ? 0.42
+              : isBanana || isSnake
+                ? 0.36
+                : isSaw
+                  ? 0.04
+                  : isRocket
+                    ? 0.02
+                    : 0.015,
       });
     }
   }
@@ -315,6 +329,8 @@ export class CombatSystem {
       isFlame: false,
       isSnake: false,
       isFreeze: false,
+      isGrenade: false,
+      isSaw: false,
       bouncesLeft: 0,
       suctionRadius: 0,
       isThrownWeapon: true,
@@ -340,7 +356,8 @@ export class CombatSystem {
     players: Map<string, ServerPlayer>,
     physics: PhysicsWorld,
     events: GameEvent[],
-    now: number
+    now: number,
+    windX = 0
   ): void {
     const stepScale = dtMs / (1000 / 60);
 
@@ -348,8 +365,17 @@ export class CombatSystem {
       const proj = this.projectiles[i];
       proj.lifeMs -= dtMs;
       if (proj.lifeMs <= 0) {
-        if (proj.isBlackhole) {
-          this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now, 'blackhole');
+        if (proj.isBlackhole || proj.isGrenade) {
+          this.explode(
+            proj.x,
+            proj.y,
+            proj.ownerId,
+            players,
+            physics,
+            events,
+            now,
+            proj.isBlackhole ? 'blackhole' : 'grenade_launcher'
+          );
         }
         this.projectiles.splice(i, 1);
         continue;
@@ -406,9 +432,12 @@ export class CombatSystem {
         proj.vy *= 0.94;
       }
 
+      if (windX !== 0 && !proj.isBlackhole) {
+        proj.vx += windX * 0.32 * stepScale;
+      }
       proj.vy += GAME_CONFIG.GRAVITY * proj.gravityScale * 0.5 * stepScale;
       proj.rotation =
-        proj.isThrownWeapon || proj.isBanana || proj.isBlackhole
+        proj.isThrownWeapon || proj.isBanana || proj.isBlackhole || proj.isGrenade || proj.isSaw
           ? proj.rotation + proj.spin * stepScale
           : Math.atan2(proj.vy, proj.vx);
 
@@ -454,19 +483,24 @@ export class CombatSystem {
             destroyed = true;
             break;
           } else if (proj.bouncesLeft > 0) {
-            // Ricochet! (Banana gun & live snakes!)
+            // Ricochet! (Banana gun, live snakes, grenades, and sawblades!)
             proj.bouncesLeft -= 1;
             const b = hitPlat.body.bounds;
             const nearTopOrBottom =
               Math.abs(proj.y - b.min.y) < 12 || Math.abs(proj.y - b.max.y) < 12;
+            const damp = proj.isSaw ? 0.96 : proj.isGrenade ? 0.72 : 0.85;
             if (nearTopOrBottom) {
-              proj.vy = proj.isSnake ? -Math.max(5.5, Math.abs(proj.vy) * 0.75) : -proj.vy * 0.85;
+              proj.vy = proj.isSnake ? -Math.max(5.5, Math.abs(proj.vy) * 0.75) : -proj.vy * damp;
               proj.y += Math.sign(proj.vy) * 6;
             } else {
-              proj.vx = -proj.vx * 0.85;
+              proj.vx = -proj.vx * damp;
               proj.x += Math.sign(proj.vx) * 6;
             }
             continue;
+          } else if (proj.isGrenade) {
+            this.explode(proj.x, proj.y, proj.ownerId, players, physics, events, now, 'grenade_launcher');
+            destroyed = true;
+            break;
           } else if (hitPlat.def.type === 'bridge') {
             const bridgeDmg = proj.isFlame ? 14 : proj.damage * 0.45;
             if (physics.damageBridge(hitPlat.def.id, bridgeDmg)) {
@@ -493,7 +527,7 @@ export class CombatSystem {
             proj.y >= b.min.y - pad &&
             proj.y <= b.max.y + pad
           ) {
-            if (proj.isRocket || proj.isBlackhole) {
+            if (proj.isRocket || proj.isBlackhole || proj.isGrenade) {
               this.explode(
                 proj.x,
                 proj.y,
@@ -502,7 +536,7 @@ export class CombatSystem {
                 physics,
                 events,
                 now,
-                proj.isBlackhole ? 'blackhole' : 'rocket'
+                proj.isBlackhole ? 'blackhole' : proj.isGrenade ? 'grenade_launcher' : 'rocket'
               );
             } else {
               const attacker = players.get(proj.ownerId) ?? null;
@@ -574,7 +608,7 @@ export class CombatSystem {
     physics: PhysicsWorld,
     events: GameEvent[],
     now: number,
-    weapon: 'rocket' | 'blackhole' = 'rocket'
+    weapon: 'rocket' | 'blackhole' | 'grenade_launcher' = 'rocket'
   ): void {
     const def = WEAPONS[weapon];
     const radius = def.explosionRadius ?? 135;
@@ -691,6 +725,8 @@ export class CombatSystem {
       isFlame: p.isFlame,
       isSnake: p.isSnake,
       isFreeze: p.isFreeze,
+      isGrenade: p.isGrenade,
+      isSaw: p.isSaw,
       isThrownWeapon: p.isThrownWeapon,
       rotation: Math.round(p.rotation * 100) / 100,
     }));
