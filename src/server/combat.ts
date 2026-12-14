@@ -251,7 +251,7 @@ export class CombatSystem {
             : isFlame
               ? 440
               : isSnake
-                ? 4800
+                ? 5500
                 : isGrenade
                   ? 2200
                   : isSaw
@@ -292,8 +292,10 @@ export class CombatSystem {
             ? -0.06
             : isGrenade
               ? 0.42
-              : isBanana || isSnake
-                ? 0.36
+              : isSnake
+                ? 0.55
+                : isBanana
+                  ? 0.36
                 : isSaw
                   ? 0.04
                   : isRocket
@@ -400,28 +402,26 @@ export class CombatSystem {
         }
       }
 
-      // Homing live snakes slither and lunge at the nearest enemy!
+      // Grounded/hopping snakes chase the closest player (including the shooter after 350ms!)
+      let nearestSnakeTarget: ServerPlayer | null = null;
       if (proj.isSnake) {
-        let nearest: ServerPlayer | null = null;
-        let bestDist = 420;
+        const ageMs = proj.maxLifeMs - proj.lifeMs;
+        let bestDist = 700;
         for (const target of players.values()) {
-          if (target.id === proj.ownerId || !target.alive || !target.body) continue;
+          if (!target.alive || !target.body) continue;
+          if (target.id === proj.ownerId && ageMs < 350) continue;
           const d = Math.hypot(target.body.position.x - proj.x, target.body.position.y - proj.y);
           if (d < bestDist) {
             bestDist = d;
-            nearest = target;
+            nearestSnakeTarget = target;
           }
         }
-        if (nearest && nearest.body) {
-          const dx = nearest.body.position.x - proj.x;
-          const dy = nearest.body.position.y - proj.y;
-          const d = Math.hypot(dx, dy) || 1;
-          proj.vx += (dx / d) * 0.65 * stepScale;
-          proj.vy += (dy / d) * 0.45 * stepScale;
-          const spd = Math.hypot(proj.vx, proj.vy);
-          if (spd > 11.5) {
-            proj.vx = (proj.vx / spd) * 11.5;
-            proj.vy = (proj.vy / spd) * 11.5;
+        // Very light horizontal air drift only (no vertical flying, can fall in holes!)
+        if (nearestSnakeTarget && nearestSnakeTarget.body && ageMs >= 350) {
+          const dx = nearestSnakeTarget.body.position.x - proj.x;
+          if (Math.abs(dx) > 6) {
+            proj.vx += Math.sign(dx) * 0.14 * stepScale;
+            proj.vx = Math.max(-7.8, Math.min(7.8, proj.vx));
           }
         }
       }
@@ -482,15 +482,37 @@ export class CombatSystem {
             );
             destroyed = true;
             break;
+          } else if (proj.isSnake) {
+            // Snakes hop along platforms toward the closest target and bounce off walls
+            const b = hitPlat.body.bounds;
+            const hitTop = proj.vy >= 0 && Math.abs(proj.y - b.min.y) < 16;
+            const hitBottom = proj.vy < 0 && Math.abs(proj.y - b.max.y) < 16;
+            if (hitTop) {
+              proj.y = b.min.y - 3;
+              proj.vy = -(6.2 + Math.random() * 2.4);
+              if (nearestSnakeTarget && nearestSnakeTarget.body) {
+                const dx = nearestSnakeTarget.body.position.x - proj.x;
+                if (Math.abs(dx) > 4) {
+                  proj.vx = Math.sign(dx) * (5.2 + Math.random() * 2.2);
+                }
+              }
+            } else if (hitBottom) {
+              proj.y = b.max.y + 3;
+              proj.vy = Math.abs(proj.vy) * 0.5;
+            } else {
+              proj.vx = -proj.vx * 0.72;
+              proj.x += Math.sign(proj.vx || 1) * 6;
+            }
+            continue;
           } else if (proj.bouncesLeft > 0) {
-            // Ricochet! (Banana gun, live snakes, grenades, and sawblades!)
+            // Ricochet! (Banana gun, grenades, and sawblades!)
             proj.bouncesLeft -= 1;
             const b = hitPlat.body.bounds;
             const nearTopOrBottom =
               Math.abs(proj.y - b.min.y) < 12 || Math.abs(proj.y - b.max.y) < 12;
             const damp = proj.isSaw ? 0.96 : proj.isGrenade ? 0.72 : 0.85;
             if (nearTopOrBottom) {
-              proj.vy = proj.isSnake ? -Math.max(5.5, Math.abs(proj.vy) * 0.75) : -proj.vy * damp;
+              proj.vy = -proj.vy * damp;
               proj.y += Math.sign(proj.vy) * 6;
             } else {
               proj.vx = -proj.vx * damp;
@@ -517,8 +539,10 @@ export class CombatSystem {
         }
 
         // Check player collision
+        const ageMs = proj.maxLifeMs - proj.lifeMs;
         for (const target of players.values()) {
-          if (target.id === proj.ownerId || !target.alive || !target.body) continue;
+          if (!target.alive || !target.body) continue;
+          if (target.id === proj.ownerId && !(proj.isSnake && ageMs >= 350)) continue;
           const b = target.body.bounds;
           const pad = proj.radius;
           if (
