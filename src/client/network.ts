@@ -130,11 +130,12 @@ export class NetworkClient {
     );
 
     this.hostRoom = room;
-    room.addPlayer(p1Id, name);
+    const savedColor = localStorage.getItem('stick_chaos_color') ?? undefined;
+    room.addPlayer(p1Id, name, false, savedColor);
     return { ok: true, code };
   }
 
-  public addLocalPlayer2(name = 'Jogador 2'): { ok: boolean; error?: string } {
+  public addLocalPlayer2(name?: string, color?: string): { ok: boolean; error?: string } {
     if (!this.isLocal || !this.hostRoom) {
       return { ok: false, error: 'Disponível apenas no Modo Local.' };
     }
@@ -145,12 +146,26 @@ export class NetworkClient {
       return { ok: false, error: 'A partida já começou.' };
     }
     const p2Id = 'local_p2';
-    const added = this.hostRoom.addPlayer(p2Id, name);
+    const p2Name = name ?? localStorage.getItem('stick_chaos_p2_name') ?? 'Jogador 2';
+    const p2Color = color ?? localStorage.getItem('stick_chaos_p2_color') ?? undefined;
+    const added = this.hostRoom.addPlayer(p2Id, p2Name, false, p2Color);
     if (!added) {
       return { ok: false, error: 'Sala cheia (máximo 8 jogadores).' };
     }
     this.localPlayer2Id = p2Id;
     return { ok: true };
+  }
+
+  public updateLocalPlayerProfile(playerId: string, updates: { name?: string; color?: string }): void {
+    if (!this.isLocal || !this.hostRoom) return;
+    this.hostRoom.updatePlayerProfile(playerId, updates);
+    if (playerId === this.playerId) {
+      if (updates.name !== undefined) localStorage.setItem('stick_chaos_name', updates.name.trim().slice(0, 16) || 'Stickman');
+      if (updates.color !== undefined) localStorage.setItem('stick_chaos_color', updates.color);
+    } else if (playerId === this.localPlayer2Id) {
+      if (updates.name !== undefined) localStorage.setItem('stick_chaos_p2_name', updates.name.trim().slice(0, 16) || 'Jogador 2');
+      if (updates.color !== undefined) localStorage.setItem('stick_chaos_p2_color', updates.color);
+    }
   }
 
   public removeLocalPlayer2(): void {

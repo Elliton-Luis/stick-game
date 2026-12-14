@@ -122,6 +122,9 @@ const ui = new UIController({
       if (!res.ok && res.error) ui.showLobbyError(res.error);
     }
   },
+  onUpdateLocalProfile: (playerId, updates) => {
+    network.updateLocalPlayerProfile(playerId, updates);
+  },
   onStartGame: async () => {
     const res = await network.startGame();
     if (!res.ok && res.error) ui.showLobbyError(res.error);

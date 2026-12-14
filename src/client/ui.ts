@@ -10,6 +10,7 @@ export interface UIHandlers {
   onLeaveRoom: () => void;
   onToggleReady: () => void;
   onToggleLocalPlayer2: () => void;
+  onUpdateLocalProfile: (playerId: string, updates: { name?: string; color?: string }) => void;
   onStartGame: () => void;
   onAddBot: () => void;
   onRemoveBot: () => void;
@@ -210,17 +211,45 @@ export class UIController {
       this.btnAddBot.disabled = state.players.length >= 8;
 
       this.lobbyPlayers.innerHTML = state.players
-        .map(
-          (p) => `
+        .map((p) => {
+          if (isLocal) {
+            return `
+          <div class="player-row">
+            <input type="color" class="inline-color-input" data-player-id="${this.escapeHtml(p.id)}" value="${this.escapeHtml(p.color)}" title="Escolher cor" />
+            <input type="text" class="inline-name-input" data-player-id="${this.escapeHtml(p.id)}" maxlength="16" value="${this.escapeHtml(p.name)}" placeholder="Nome" />
+            ${p.id === localPlayerId ? '<span class="badge host">J1</span>' : ''}
+            ${p.id === localPlayer2Id ? '<span class="badge host">J2</span>' : ''}
+            ${p.isBot ? '<span class="badge bot">BOT</span>' : ''}
+          </div>`;
+          }
+          return `
           <div class="player-row">
             <span class="color-dot" style="background:${p.color}"></span>
             <span class="player-name">${this.escapeHtml(p.name)}</span>
             ${p.isHost ? '<span class="badge host">HOST</span>' : ''}
             ${p.isBot ? '<span class="badge bot">BOT</span>' : ''}
             <span class="badge ${p.ready ? 'ready' : 'waiting'}">${p.ready ? 'PRONTO' : '...'}</span>
-          </div>`
-        )
+          </div>`;
+        })
         .join('');
+
+      if (isLocal) {
+        this.lobbyPlayers.querySelectorAll<HTMLInputElement>('.inline-color-input').forEach((el) => {
+          el.addEventListener('change', () => {
+            const pid = el.dataset.playerId;
+            if (pid) this.handlers.onUpdateLocalProfile(pid, { color: el.value });
+          });
+        });
+        this.lobbyPlayers.querySelectorAll<HTMLInputElement>('.inline-name-input').forEach((el) => {
+          el.addEventListener('change', () => {
+            const pid = el.dataset.playerId;
+            if (pid) this.handlers.onUpdateLocalProfile(pid, { name: el.value });
+          });
+          el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') el.blur();
+          });
+        });
+      }
     } else {
       this.menuScreen.classList.add('hidden');
       this.lobbyScreen.classList.add('hidden');

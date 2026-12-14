@@ -87,13 +87,15 @@ export class GameRoom {
     this.onBroadcastSnapshot = onBroadcastSnapshot;
   }
 
-  public addPlayer(id: string, name: string, isBot = false): ServerPlayer | null {
+  public addPlayer(id: string, name: string, isBot = false, customColor?: string): ServerPlayer | null {
     if (this.players.size >= GAME_CONFIG.MAX_PLAYERS) return null;
 
     const usedColors = new Set(Array.from(this.players.values()).map((p) => p.color));
     const color =
-      GAME_CONFIG.PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
-      GAME_CONFIG.PLAYER_COLORS[this.players.size % GAME_CONFIG.PLAYER_COLORS.length];
+      customColor && /^#[0-9a-fA-F]{6}$/.test(customColor)
+        ? customColor
+        : GAME_CONFIG.PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
+          GAME_CONFIG.PLAYER_COLORS[this.players.size % GAME_CONFIG.PLAYER_COLORS.length];
 
     const cleanName = name.trim().slice(0, 16) || 'Stickman';
 
@@ -202,6 +204,20 @@ export class GameRoom {
     const p = this.players.get(playerId);
     if (!p) return;
     p.ready = !p.ready;
+    this.broadcastRoomState();
+  }
+
+  public updatePlayerProfile(playerId: string, updates: { name?: string; color?: string }): void {
+    if (this.phase !== 'lobby') return;
+    const p = this.players.get(playerId);
+    if (!p) return;
+
+    if (updates.name !== undefined) {
+      p.name = updates.name.trim().slice(0, 16) || 'Stickman';
+    }
+    if (updates.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(updates.color)) {
+      p.color = updates.color;
+    }
     this.broadcastRoomState();
   }
 
